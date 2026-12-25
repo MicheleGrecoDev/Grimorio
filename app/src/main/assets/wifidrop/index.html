@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Grimorio Wi-Fi Drop</title>
+  <style>
+    :root {
+      --bg: #0e0e14;
+      --card: #181824;
+      --card-hi: #222233;
+      --accent: #b8c3ff;
+      --accent-bg: #323c73;
+      --text: #f2f2f7;
+      --muted: #a4a6b8;
+      --ok: #7be0a8;
+      --err: #ffb4ab;
+      --border: #2f3045;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #1d2140 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 32px 18px;
+    }
+    .wrap { width: 100%; max-width: 660px; display: flex; flex-direction: column; gap: 20px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: var(--accent-bg); color: var(--accent);
+      font-weight: 800; font-size: 12px; letter-spacing: 1.4px;
+      padding: 7px 14px; border-radius: 999px; width: fit-content;
+    }
+    h1 { font-size: 32px; font-weight: 900; line-height: 1.15; }
+    p.sub { color: var(--muted); font-size: 15px; line-height: 1.5; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 24px; padding: 20px;
+    }
+    label.lbl { display: block; font-size: 13px; font-weight: 700; color: var(--accent); margin-bottom: 8px; }
+    .folder-row { display: flex; gap: 10px; flex-wrap: wrap; }
+    select, input[type="text"] {
+      flex: 1; min-width: 180px; background: var(--card-hi); color: var(--text);
+      border: 1px solid var(--border); border-radius: 999px;
+      padding: 11px 16px; font-size: 14px; outline: none;
+    }
+    select:focus, input[type="text"]:focus { border-color: var(--accent); }
+    .dropzone {
+      border: 2px dashed var(--accent); border-radius: 24px;
+      background: rgba(184, 195, 255, 0.05);
+      padding: 44px 24px; text-align: center; cursor: pointer;
+      transition: transform 0.16s ease, background 0.16s ease;
+    }
+    .dropzone.dragover {
+      background: rgba(184, 195, 255, 0.16);
+      transform: scale(1.01);
+    }
+    .dropzone h2 { font-size: 20px; font-weight: 800; margin-bottom: 8px; }
+    .dropzone p { color: var(--muted); font-size: 14px; margin-bottom: 18px; }
+    .btn {
+      display: inline-block; background: var(--accent); color: #10142b;
+      font-weight: 800; font-size: 14px; padding: 12px 24px;
+      border-radius: 999px; border: none; cursor: pointer;
+    }
+    .list { display: flex; flex-direction: column; gap: 10px; }
+    .item {
+      background: var(--card-hi); border-radius: 18px; padding: 14px 16px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .item-top { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; font-weight: 700; }
+    .item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bar-bg { width: 100%; height: 7px; background: #101018; border-radius: 999px; overflow: hidden; }
+    .bar-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.12s linear; }
+    .ok { color: var(--ok); }
+    .err { color: var(--err); }
+    footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <span class="pill">GRIMORIO WI-FI DROP • 100% LAN LOCALE</span>
+    <div>
+      <h1>Invia volumi alla tua libreria</h1>
+      <p class="sub">I file vengono trasferiti direttamente nella tua cartella SAF su Android tramite rete Wi-Fi locale, senza cloud e senza mai sovrascrivere file esistenti.</p>
+    </div>
+
+    <div class="card">
+      <label class="lbl" for="folderSelect">Cartella di destinazione nella libreria</label>
+      <div class="folder-row">
+        <select id="folderSelect">
+          <option value="">Cartella Principale (/)</option>
+        </select>
+        <input id="customFolder" type="text" placeholder="Oppure nuova sottocartella (es. Manga/Berserk)" />
+      </div>
+    </div>
+
+    <div id="dropzone" class="dropzone">
+      <h2>Trascina qui i tuoi file CBZ, ZIP, PDF o EPUB</h2>
+      <p>Trasferimento diretto ad alta velocità • Supporta invio multiplo</p>
+      <button class="btn" type="button" id="pickBtn">Scegli file dal computer</button>
+      <input id="fileInput" type="file" multiple accept=".cbz,.zip,.pdf,.epub" style="display:none" />
+    </div>
+
+    <div id="queue" class="list"></div>
+
+    <footer>Grimorio • Il server si spegne automaticamente appena chiudi la schermata sull'app Android.</footer>
+  </div>
+
+  <script>
+    const folderSelect = document.getElementById('folderSelect');
+    const customFolder = document.getElementById('customFolder');
+    const dropzone = document.getElementById('dropzone');
+    const fileInput = document.getElementById('fileInput');
+    const pickBtn = document.getElementById('pickBtn');
+    const queueEl = document.getElementById('queue');
+
+    fetch('/api/folders')
+      .then(r => r.ok ? r.json() : [])
+      .then(folders => {
+        folders.forEach(f => {
+          if (!f) return;
+          const opt = document.createElement('option');
+          opt.value = f;
+          opt.textContent = f;
+          folderSelect.appendChild(opt);
+        });
+      })
+      .catch(() => {});
+
+    pickBtn.addEventListener('click', (e) => { e.stopPropagation(); fileInput.click(); });
+    dropzone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      if (fileInput.files.length) enqueueFiles(Array.from(fileInput.files));
+      fileInput.value = '';
+    });
+
+    ['dragenter', 'dragover'].forEach(ev => dropzone.addEventListener(ev, (e) => {
+      e.preventDefault(); e.stopPropagation();
+      dropzone.classList.add('dragover');
+    }));
+    ['dragleave', 'drop'].forEach(ev => dropzone.addEventListener(ev, (e) => {
+      e.preventDefault(); e.stopPropagation();
+      dropzone.classList.remove('dragover');
+    }));
+    dropzone.addEventListener('drop', (e) => {
+      const files = Array.from(e.dataTransfer.files || []);
+      if (files.length) enqueueFiles(files);
+    });
+
+    let uploading = false;
+    const pending = [];
+
+    function enqueueFiles(files) {
+      const targetFolder = (customFolder.value.trim() || folderSelect.value || '').replace(/^\/+|\/+$/g, '');
+      files.forEach(file => {
+        const row = document.createElement('div');
+        row.className = 'item';
+        row.innerHTML = `
+          <div class="item-top">
+            <span class="item-name"></span>
+            <span class="status">In coda</span>
+          </div>
+          <div class="bar-bg"><div class="bar-fill"></div></div>
+        `;
+        row.querySelector('.item-name').textContent = (targetFolder ? targetFolder + '/' : '') + file.name;
+        queueEl.prepend(row);
+        pending.push({ file, targetFolder, row });
+      });
+      if (!uploading) processNext();
+    }
+
+    function processNext() {
+      if (!pending.length) { uploading = false; return; }
+      uploading = true;
+      const job = pending.shift();
+      const statusEl = job.row.querySelector('.status');
+      const barEl = job.row.querySelector('.bar-fill');
+
+      const xhr = new XMLHttpRequest();
+      const url = '/api/upload?name=' + encodeURIComponent(job.file.name) +
+                  '&folder=' + encodeURIComponent(job.targetFolder);
+      xhr.open('PUT', url, true);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) {
+          const pct = Math.round((e.loaded / e.total) * 100);
+          barEl.style.width = pct + '%';
+          statusEl.textContent = pct + '%';
+        }
+      };
+
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          barEl.style.width = '100%';
+          statusEl.textContent = 'Salvato ✓';
+          statusEl.className = 'status ok';
+        } else {
+          statusEl.textContent = xhr.responseText || ('Errore ' + xhr.status);
+          statusEl.className = 'status err';
+        }
+        processNext();
+      };
+
+      xhr.onerror = () => {
+        statusEl.textContent = 'Errore di rete LAN';
+        statusEl.className = 'status err';
+        processNext();
+      };
+
+      xhr.send(job.file);
+    }
+  </script>
+</body>
+</html>

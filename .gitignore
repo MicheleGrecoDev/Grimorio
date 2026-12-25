@@ -1,0 +1,42 @@
+# Built application files
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Files for the ART/Dalvik VM
+*.class
+
+# Generated files
+bin/
+gen/
+out/
+release/
+
+# Gradle files
+.gradle/
+build/
+**/build/
+
+# Local configuration file (sdk path, etc)
+local.properties
+
+# Android Studio / IntelliJ
+*.iml
+.idea/
+.kotlin/
+.navigation/
+captures/
+*.jks
+*.keystore
+keystore.properties
+
+# Raw source artwork staging folder (processed assets live in docs/images/ and app/src/main/res/)
+/img/
+
+# macOS
+.DS_Store
+
+# External native build
+.cxx/
+.externalNativeBuild/

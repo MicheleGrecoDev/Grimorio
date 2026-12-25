@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Restricts FileProvider exposure strictly to cacheDir/updates/ and cacheDir/exports/ -->
+    <cache-path
+        name="apk_updates"
+        path="updates/" />
+    <cache-path
+        name="scrapbook_exports"
+        path="exports/" />
+</paths>
