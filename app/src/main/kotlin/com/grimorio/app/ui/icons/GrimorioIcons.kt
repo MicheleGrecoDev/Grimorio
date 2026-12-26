@@ -453,4 +453,136 @@ object GrimorioIcons {
             )
         }
     }
+
+    val ChevronRight: ImageVector by lazy {
+        icon("ChevronRight", autoMirror = true) {
+            path(fill = FillBlack) {
+                moveTo(10f, 6f); lineTo(8.59f, 7.41f); lineTo(13.17f, 12f)
+                lineTo(8.59f, 16.59f); lineTo(10f, 18f); lineToRelative(6f, -6f); close()
+            }
+        }
+    }
+
+    val ChevronLeft: ImageVector by lazy {
+        icon("ChevronLeft", autoMirror = true) {
+            path(fill = FillBlack) {
+                moveTo(15.41f, 7.41f); lineTo(14f, 6f); lineToRelative(-6f, 6f)
+                lineToRelative(6f, 6f); lineToRelative(1.41f, -1.41f); lineTo(10.83f, 12f); close()
+            }
+        }
+    }
+
+    val ArrowForward: ImageVector by lazy {
+        icon("ArrowForward", autoMirror = true) {
+            path(fill = FillBlack) {
+                moveTo(12f, 4f); lineToRelative(-1.41f, 1.41f); lineTo(16.17f, 11f); horizontalLineTo(4f)
+                verticalLineToRelative(2f); horizontalLineToRelative(12.17f); lineToRelative(-5.58f, 5.59f)
+                lineTo(12f, 20f); lineToRelative(8f, -8f); close()
+            }
+        }
+    }
+
+    val ArrowUpward: ImageVector by lazy {
+        icon("ArrowUpward") {
+            path(fill = FillBlack) {
+                moveTo(4f, 12f); lineToRelative(1.41f, 1.41f); lineTo(11f, 7.83f); verticalLineTo(20f)
+                horizontalLineToRelative(2f); verticalLineTo(7.83f); lineToRelative(5.58f, 5.59f)
+                lineTo(20f, 12f); lineToRelative(-8f, -8f); close()
+            }
+        }
+    }
+
+    val ArrowDownward: ImageVector by lazy {
+        icon("ArrowDownward") {
+            path(fill = FillBlack) {
+                moveTo(20f, 12f); lineToRelative(-1.41f, -1.41f); lineTo(13f, 16.17f); verticalLineTo(4f)
+                horizontalLineToRelative(-2f); verticalLineToRelative(12.17f); lineToRelative(-5.58f, -5.59f)
+                lineTo(4f, 12f); lineToRelative(8f, 8f); close()
+            }
+        }
+    }
+
+    val Menu: ImageVector by lazy {
+        icon("Menu") {
+            path(fill = FillBlack) {
+                moveTo(3f, 18f); horizontalLineToRelative(18f); verticalLineToRelative(-2f); horizontalLineTo(3f); close()
+                moveTo(3f, 13f); horizontalLineToRelative(18f); verticalLineToRelative(-2f); horizontalLineTo(3f); close()
+                moveTo(3f, 6f); verticalLineToRelative(2f); horizontalLineToRelative(18f); verticalLineTo(6f); close()
+            }
+        }
+    }
+
+    val FitScreen: ImageVector by lazy {
+        icon("FitScreen") {
+            path(fill = FillBlack) {
+                moveTo(17f, 4f); horizontalLineToRelative(3f); curveToRelative(1.1f, 0f, 2f, 0.9f, 2f, 2f)
+                verticalLineToRelative(2f); horizontalLineToRelative(-2f); verticalLineTo(6f); horizontalLineToRelative(-3f); close()
+                moveTo(4f, 8f); verticalLineTo(6f); horizontalLineToRelative(3f); verticalLineTo(4f); horizontalLineTo(4f)
+                curveToRelative(-1.1f, 0f, -2f, 0.9f, -2f, 2f); verticalLineToRelative(2f); close()
+                moveTo(20f, 16f); verticalLineToRelative(2f); horizontalLineToRelative(-3f); verticalLineToRelative(2f)
+                horizontalLineToRelative(3f); curveToRelative(1.1f, 0f, 2f, -0.9f, 2f, -2f); verticalLineToRelative(-2f); close()
+                moveTo(7f, 18f); horizontalLineTo(4f); verticalLineToRelative(-2f); horizontalLineTo(2f); verticalLineToRelative(2f)
+                curveToRelative(0f, 1.1f, 0.9f, 2f, 2f, 2f); horizontalLineToRelative(3f); close()
+                moveTo(18f, 8f); horizontalLineTo(6f); verticalLineToRelative(8f); horizontalLineToRelative(12f); close()
+            }
+        }
+    }
+
+    val OpenInNew: ImageVector by lazy {
+        icon("OpenInNew", autoMirror = true) {
+            path(fill = FillBlack) {
+                moveTo(19f, 19f); horizontalLineTo(5f); verticalLineTo(5f); horizontalLineToRelative(7f)
+                verticalLineTo(3f); horizontalLineTo(5f); curveToRelative(-1.11f, 0f, -2f, 0.9f, -2f, 2f)
+                verticalLineToRelative(14f); curveToRelative(0f, 1.1f, 0.89f, 2f, 2f, 2f); horizontalLineToRelative(14f)
+                curveToRelative(1.1f, 0f, 2f, -0.9f, 2f, -2f); verticalLineToRelative(-7f); horizontalLineToRelative(-2f); close()
+                moveTo(14f, 3f); verticalLineToRelative(2f); horizontalLineToRelative(3.59f)
+                lineToRelative(-9.83f, 9.83f); lineToRelative(1.41f, 1.41f); lineTo(19f, 6.41f)
+                verticalLineTo(10f); horizontalLineToRelative(2f); verticalLineTo(3f); close()
+            }
+        }
+    }
+
+    val Palette: ImageVector by lazy {
+        icon("Palette") {
+            addPath(
+                pathData = addPathNodes(
+                    "M12,3c-4.97,0 -9,4.03 -9,9s4.03,9 9,9c0.83,0 1.5,-0.67 1.5,-1.5c0,-0.39 -0.15,-0.74 -0.39,-1.01c-0.23,-0.26 -0.38,-0.61 -0.38,-0.99c0,-0.83 0.67,-1.5 1.5,-1.5H16c2.76,0 5,-2.24 5,-5C21,6.58 16.97,3 12,3zM6.5,12C5.67,12 5,11.33 5,10.5S5.67,9 6.5,9S8,9.67 8,10.5S7.33,12 6.5,12zm3,-4C8.67,8 8,7.33 8,6.5S8.67,5 9.5,5S11,5.67 11,6.5S10.33,8 9.5,8zm5,0c-0.83,0 -1.5,-0.67 -1.5,-1.5S13.67,5 14.5,5S16,5.67 16,6.5S15.33,8 14.5,8zm3,4c-0.83,0 -1.5,-0.67 -1.5,-1.5S16.67,9 17.5,9S19,9.67 19,10.5S18.33,12 17.5,12z",
+                ),
+                fill = FillBlack,
+            )
+        }
+    }
+
+    val TextFields: ImageVector by lazy {
+        icon("TextFields") {
+            path(fill = FillBlack) {
+                moveTo(2.5f, 4f); verticalLineToRelative(3f); horizontalLineToRelative(5f); verticalLineToRelative(12f)
+                horizontalLineToRelative(3f); verticalLineTo(7f); horizontalLineToRelative(5f); verticalLineTo(4f); close()
+                moveTo(21.5f, 9f); horizontalLineToRelative(-9f); verticalLineToRelative(3f); horizontalLineToRelative(3f)
+                verticalLineToRelative(7f); horizontalLineToRelative(3f); verticalLineToRelative(-7f); horizontalLineToRelative(3f); close()
+            }
+        }
+    }
+
+    val SwapHoriz: ImageVector by lazy {
+        icon("SwapHoriz") {
+            path(fill = FillBlack) {
+                moveTo(6.99f, 11f); lineTo(3f, 15f); lineToRelative(3.99f, 4f); verticalLineToRelative(-3f)
+                horizontalLineTo(14f); verticalLineToRelative(-2f); horizontalLineTo(6.99f); close()
+                moveTo(21f, 9f); lineToRelative(-3.99f, -4f); verticalLineToRelative(3f); horizontalLineTo(10f)
+                verticalLineToRelative(2f); horizontalLineToRelative(7.01f); verticalLineToRelative(3f); close()
+            }
+        }
+    }
+
+    val Visibility: ImageVector by lazy {
+        icon("Visibility") {
+            addPath(
+                pathData = addPathNodes(
+                    "M12,4.5C7,4.5 2.73,7.61 1,12c1.73,4.39 6,7.5 11,7.5s9.27,-3.11 11,-7.5c-1.73,-4.39 -6,-7.5 -11,-7.5zM12,17c-2.76,0 -5,-2.24 -5,-5s2.24,-5 5,-5s5,2.24 5,5s-2.24,5 -5,5zm0,-8c-1.66,0 -3,1.34 -3,3s1.34,3 3,3s3,-1.34 3,-3s-1.34,-3 -3,-3z",
+                ),
+                fill = FillBlack,
+            )
+        }
+    }
 }

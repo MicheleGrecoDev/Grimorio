@@ -174,6 +174,7 @@ fun GrimorioNavHost(
                     onNavigateBack = { navController.popBackStack() },
                     onOpenProtectedShelf = { navController.navigate(ProtectedShelfDestination) },
                     onOpenWifiDrop = { navController.navigate(WifiDropDestination) },
+                    onOpenHistory = { navController.navigate(HistoryDestination) },
                 )
             }
 

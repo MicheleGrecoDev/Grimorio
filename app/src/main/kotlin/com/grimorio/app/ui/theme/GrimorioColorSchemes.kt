@@ -20,7 +20,7 @@ private data class PaletteSpec(
 private val ERROR_PALETTE = OklchTonalPalette(hueDegrees = 29f, chroma = 0.20f)
 
 private fun AppPalette.spec(): PaletteSpec = when (this) {
-    AppPalette.INDACO -> PaletteSpec(270f, 0.165f, 0.045f, 55f, 0.100f, 0.010f, 0.020f)
+    AppPalette.INDACO -> PaletteSpec(275f, 0.175f, 0.045f, 52f, 0.095f, 0.012f, 0.022f)
     AppPalette.PERGAMENA -> PaletteSpec(68f, 0.120f, 0.045f, 60f, 0.090f, 0.014f, 0.026f)
     AppPalette.FORESTA -> PaletteSpec(155f, 0.120f, 0.040f, 60f, 0.085f, 0.010f, 0.018f)
     AppPalette.CREMISI -> PaletteSpec(18f, 0.185f, 0.050f, 55f, 0.100f, 0.012f, 0.022f)
@@ -34,6 +34,21 @@ data class PaletteSwatch(val primary: Color, val secondary: Color, val container
 object GrimorioColorSchemes {
 
     fun swatchFor(palette: AppPalette, dark: Boolean): PaletteSwatch {
+        if (palette == AppPalette.INDACO) {
+            return if (dark) {
+                PaletteSwatch(
+                    primary = GrimorioPrimaryDark,
+                    secondary = Color(0xFFE7BFE8),
+                    container = GrimorioHeroIndigo,
+                )
+            } else {
+                PaletteSwatch(
+                    primary = GrimorioPrimaryPurple,
+                    secondary = GrimorioHeroCoverPurple,
+                    container = GrimorioSurfaceContainerLight,
+                )
+            }
+        }
         val spec = palette.spec()
         val p = OklchTonalPalette(spec.hue, spec.primaryChroma)
         val t = OklchTonalPalette(spec.hue + spec.tertiaryHueShift, spec.tertiaryChroma.coerceAtLeast(spec.primaryChroma * 0.7f))
@@ -51,19 +66,104 @@ object GrimorioColorSchemes {
         highContrast: Boolean,
         amoled: Boolean,
     ): ColorScheme {
-        val spec = palette.spec()
-        val p = OklchTonalPalette(spec.hue, spec.primaryChroma)
-        val s = OklchTonalPalette(spec.hue, spec.secondaryChroma)
-        val t = OklchTonalPalette(spec.hue + spec.tertiaryHueShift, spec.tertiaryChroma)
-        val n = OklchTonalPalette(spec.hue, spec.neutralChroma)
-        val nv = OklchTonalPalette(spec.hue, spec.neutralVariantChroma)
-        val e = ERROR_PALETTE
+        val baseScheme = if (palette == AppPalette.INDACO) {
+            val indacoBase = if (dark) indacoFigmaDarkScheme() else indacoFigmaLightScheme()
+            if (highContrast) indacoBase.withHighContrast(dark) else indacoBase
+        } else {
+            val spec = palette.spec()
+            val p = OklchTonalPalette(spec.hue, spec.primaryChroma)
+            val s = OklchTonalPalette(spec.hue, spec.secondaryChroma)
+            val t = OklchTonalPalette(spec.hue + spec.tertiaryHueShift, spec.tertiaryChroma)
+            val n = OklchTonalPalette(spec.hue, spec.neutralChroma)
+            val nv = OklchTonalPalette(spec.hue, spec.neutralVariantChroma)
+            val e = ERROR_PALETTE
 
-        val scheme = if (dark) darkScheme(p, s, t, n, nv, e, highContrast)
-        else lightScheme(p, s, t, n, nv, e, highContrast)
+            if (dark) darkScheme(p, s, t, n, nv, e, highContrast)
+            else lightScheme(p, s, t, n, nv, e, highContrast)
+        }
 
-        return if (dark && amoled) scheme.withAmoledSurfaces() else scheme
+        return if (dark && amoled) baseScheme.withAmoledSurfaces() else baseScheme
     }
+
+    /** Palette ufficiale Figma "Grimorio" (Light Mode). */
+    private fun indacoFigmaLightScheme(): ColorScheme = lightColorScheme(
+        primary = GrimorioPrimaryPurple,
+        onPrimary = Color.White,
+        primaryContainer = GrimorioSurfaceContainerLight,
+        onPrimaryContainer = GrimorioHeroIndigo,
+        inversePrimary = GrimorioPrimaryDark,
+        secondary = Color(0xFF5D5373),
+        onSecondary = Color.White,
+        secondaryContainer = GrimorioTopBarCircleLight,
+        onSecondaryContainer = GrimorioTextPrimaryLight,
+        tertiary = Color(0xFF7A4E7A),
+        onTertiary = Color.White,
+        tertiaryContainer = GrimorioComicsRoseLavenderLight,
+        onTertiaryContainer = Color(0xFF311633),
+        background = GrimorioSurfaceLight,
+        onBackground = GrimorioTextPrimaryLight,
+        surface = GrimorioSurfaceLight,
+        onSurface = GrimorioTextPrimaryLight,
+        surfaceVariant = GrimorioSurfaceContainerLight,
+        onSurfaceVariant = GrimorioTextSecondaryLight,
+        surfaceTint = GrimorioPrimaryPurple,
+        inverseSurface = GrimorioHeroIndigo,
+        inverseOnSurface = Color.White,
+        error = ERROR_PALETTE.tone(40),
+        onError = Color.White,
+        errorContainer = ERROR_PALETTE.tone(90),
+        onErrorContainer = ERROR_PALETTE.tone(10),
+        outline = Color(0xFF7E758F),
+        outlineVariant = Color(0xFFD9CFE9),
+        scrim = Color.Black,
+        surfaceBright = GrimorioSurfaceLight,
+        surfaceDim = Color(0xFFE5DDF2),
+        surfaceContainerLowest = Color.White,
+        surfaceContainerLow = GrimorioSurfaceContainerLowLight,
+        surfaceContainer = GrimorioSurfaceContainerLight,
+        surfaceContainerHigh = GrimorioSurfaceContainerHighLight,
+        surfaceContainerHighest = GrimorioSurfaceContainerHighestLight,
+    )
+
+    /** Palette coordinata Figma "Grimorio" (Dark Mode). */
+    private fun indacoFigmaDarkScheme(): ColorScheme = darkColorScheme(
+        primary = GrimorioPrimaryDark,
+        onPrimary = GrimorioOnPrimaryDark,
+        primaryContainer = GrimorioHeroCoverPurple,
+        onPrimaryContainer = Color(0xFFEDE4FF),
+        inversePrimary = GrimorioPrimaryPurple,
+        secondary = Color(0xFFCBC1E0),
+        onSecondary = Color(0xFF322B44),
+        secondaryContainer = GrimorioTopBarCircleDark,
+        onSecondaryContainer = GrimorioTextPrimaryDark,
+        tertiary = Color(0xFFE8B7E8),
+        onTertiary = Color(0xFF472348),
+        tertiaryContainer = GrimorioComicsRoseLavenderDark,
+        onTertiaryContainer = Color(0xFFFAD7FA),
+        background = GrimorioSurfaceDark,
+        onBackground = GrimorioTextPrimaryDark,
+        surface = GrimorioSurfaceDark,
+        onSurface = GrimorioTextPrimaryDark,
+        surfaceVariant = Color(0xFF302846),
+        onSurfaceVariant = GrimorioTextSecondaryDark,
+        surfaceTint = GrimorioPrimaryDark,
+        inverseSurface = GrimorioSurfaceLight,
+        inverseOnSurface = GrimorioTextPrimaryLight,
+        error = ERROR_PALETTE.tone(80),
+        onError = ERROR_PALETTE.tone(20),
+        errorContainer = ERROR_PALETTE.tone(30),
+        onErrorContainer = ERROR_PALETTE.tone(90),
+        outline = Color(0xFF9389A8),
+        outlineVariant = Color(0xFF3C3354),
+        scrim = Color.Black,
+        surfaceBright = Color(0xFF3A3055),
+        surfaceDim = GrimorioSurfaceDark,
+        surfaceContainerLowest = Color(0xFF0C0915),
+        surfaceContainerLow = GrimorioSurfaceContainerLowDark,
+        surfaceContainer = GrimorioSurfaceContainerDark,
+        surfaceContainerHigh = GrimorioSurfaceContainerHighDark,
+        surfaceContainerHighest = GrimorioSurfaceContainerHighestDark,
+    )
 
     private fun lightScheme(
         p: OklchTonalPalette, s: OklchTonalPalette, t: OklchTonalPalette,
@@ -158,11 +258,11 @@ fun ColorScheme.withAmoledSurfaces(): ColorScheme = copy(
     surface = Color(0xFF000000),
     surfaceDim = Color(0xFF000000),
     surfaceContainerLowest = Color(0xFF000000),
-    surfaceContainerLow = Color(0xFF0A0A0A),
-    surfaceContainer = Color(0xFF0E0E0E),
-    surfaceContainerHigh = Color(0xFF161616),
-    surfaceContainerHighest = Color(0xFF1E1E1E),
-    surfaceBright = Color(0xFF2A2A2A),
+    surfaceContainerLow = Color(0xFF0C0C0E),
+    surfaceContainer = Color(0xFF121216),
+    surfaceContainerHigh = Color(0xFF1A1A20),
+    surfaceContainerHighest = Color(0xFF23232B),
+    surfaceBright = Color(0xFF2E2E38),
 )
 
 /** Alto contrasto applicabile anche ai colori dinamici (Monet): testo e contorni al massimo. */
@@ -176,6 +276,7 @@ fun ColorScheme.withHighContrast(dark: Boolean): ColorScheme = if (dark) {
     )
 } else {
     copy(
+        primary = Color(0xFF4F25A8),
         onBackground = Color.Black,
         onSurface = Color.Black,
         onSurfaceVariant = Color(0xFF1A1A1A),

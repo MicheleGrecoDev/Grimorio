@@ -2,19 +2,17 @@ package com.grimorio.app.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
-import androidx.compose.material3.Shapes
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import com.grimorio.core.preferences.ThemeMode
 import com.grimorio.core.preferences.UserPreferences
 
@@ -24,13 +22,13 @@ val LocalUserPreferences = compositionLocalOf { UserPreferences() }
 /** Tema scuro effettivo dopo aver risolto Sistema/Chiaro/Scuro. */
 val LocalIsDarkTheme = compositionLocalOf { false }
 
-val GrimorioExpressiveShapes = Shapes(
-    extraSmall = RoundedCornerShape(12.dp),
-    small = RoundedCornerShape(16.dp),
-    medium = RoundedCornerShape(24.dp),
-    large = RoundedCornerShape(28.dp),
-    extraLarge = RoundedCornerShape(36.dp),
-)
+/** Accessor rapido ai token estesi del design system Grimorio. */
+object GrimorioTheme {
+    val extendedColors: GrimorioExtendedColors
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalGrimorioExtendedColors.current
+}
 
 @Composable
 fun resolveDarkTheme(mode: ThemeMode): Boolean = when (mode) {
@@ -60,7 +58,7 @@ fun GrimorioExpressiveTheme(
         darkTheme,
         context,
     ) {
-        val base = if (preferences.useDynamicColor && dynamicColorSupported) {
+        if (preferences.useDynamicColor && dynamicColorSupported) {
             val dynamic = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             val amoled = if (darkTheme && preferences.amoledBlack) dynamic.withAmoledSurfaces() else dynamic
             if (preferences.highContrast) amoled.withHighContrast(darkTheme) else amoled
@@ -72,7 +70,25 @@ fun GrimorioExpressiveTheme(
                 amoled = preferences.amoledBlack,
             )
         }
-        base
+    }
+
+    val extendedColors = remember(
+        colorScheme,
+        darkTheme,
+        preferences.amoledBlack,
+        preferences.useDynamicColor,
+        preferences.palette,
+    ) {
+        buildGrimorioExtendedColors(
+            colorScheme = colorScheme,
+            dark = darkTheme,
+            amoled = preferences.amoledBlack,
+            isDefaultIndacoPalette = isIndacoStaticScheme(
+                useDynamicColor = preferences.useDynamicColor,
+                dynamicSupported = dynamicColorSupported,
+                palette = preferences.palette,
+            ),
+        )
     }
 
     val typography = remember(preferences.accessibleFont) {
@@ -83,6 +99,7 @@ fun GrimorioExpressiveTheme(
         LocalUserPreferences provides preferences,
         LocalIsDarkTheme provides darkTheme,
         LocalReduceMotion provides reduceMotion,
+        LocalGrimorioExtendedColors provides extendedColors,
     ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,

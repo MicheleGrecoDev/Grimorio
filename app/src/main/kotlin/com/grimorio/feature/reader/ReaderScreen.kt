@@ -1,11 +1,13 @@
 package com.grimorio.feature.reader
 
-import com.grimorio.app.ui.icons.GrimorioIcons
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,12 +15,17 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -28,48 +35,39 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.foundation.pager.PagerState
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import com.grimorio.app.ui.theme.LocalReduceMotion
-import com.grimorio.app.ui.theme.LocalUserPreferences
-import com.grimorio.core.database.entity.PinnedReferenceEntity
-import com.grimorio.core.preferences.UserPreferences
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -80,8 +78,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -91,6 +97,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -104,14 +111,29 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import com.grimorio.app.di.LocalAppContainer
+import com.grimorio.app.ui.components.GrimorioCircleIconButton
+import com.grimorio.app.ui.components.GrimorioOverlineLabel
+import com.grimorio.app.ui.components.GrimorioPillBadge
+import com.grimorio.app.ui.components.GrimorioTopBar
+import com.grimorio.app.ui.icons.GrimorioIcons
+import com.grimorio.app.ui.theme.GrimorioShapes
+import com.grimorio.app.ui.theme.GrimorioTheme
+import com.grimorio.app.ui.theme.LocalReduceMotion
+import com.grimorio.app.ui.theme.LocalUserPreferences
+import com.grimorio.core.database.entity.PinnedReferenceEntity
+import com.grimorio.core.model.BookFormat
+import com.grimorio.core.model.ReaderOverrideTarget
 import com.grimorio.core.model.ReaderScaleType
 import com.grimorio.core.model.ReadingDirection
+import com.grimorio.core.preferences.UserPreferences
 import com.grimorio.engine.api.NormalizedRect
 import com.grimorio.engine.api.PageDimensions
 import com.grimorio.engine.api.ReaderEngine
 import com.grimorio.engine.api.coil.ReaderPageRequest
 import com.grimorio.feature.glossary.SeriesGlossarySheet
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -142,9 +164,36 @@ fun ReaderRoute(
     }
     LaunchedEffect(itemId, initialPage) {
         viewModel.openDocument(itemId = itemId, initialPageOverride = initialPage)
+        viewModel.setHudVisibility(true)
     }
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val globalOverride by container.readerSettingsOverrideDao
+        .observeOverride("global")
+        .collectAsStateWithLifecycle(initialValue = null)
+    val activeDocItem = uiState.item
+    val hasSpecificOverride by remember(activeDocItem?.id, activeDocItem?.folderPath) {
+        if (activeDocItem == null) {
+            flowOf(true)
+        } else {
+            container.readerSettingsOverrideDao.observeItemAndFolderOverrides(
+                itemTargetId = ReaderOverrideTarget.forItem(activeDocItem.id),
+                folderTargetId = ReaderOverrideTarget.forFolder(activeDocItem.folderPath),
+            ).map { it.isNotEmpty() }
+        }
+    }.collectAsStateWithLifecycle(initialValue = true)
+
+    val effectiveUiState = remember(uiState, globalOverride, hasSpecificOverride) {
+        val g = globalOverride
+        if (!hasSpecificOverride && g != null) {
+            uiState.copy(
+                readingDirection = g.readingDirection,
+                scaleType = g.scaleType,
+            )
+        } else {
+            uiState
+        }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
     val context = LocalContext.current
@@ -213,7 +262,7 @@ fun ReaderRoute(
     }
 
     ReaderScreen(
-        uiState = uiState,
+        uiState = effectiveUiState,
         volumeEvents = viewModel.volumeKeyController.events,
         onNavigateBack = {
             viewModel.flushProgressImmediately()
@@ -268,10 +317,19 @@ fun ReaderScreen(
     val coroutineScope = rememberCoroutineScope()
     val reduceMotion = LocalReduceMotion.current
     val userPrefs = LocalUserPreferences.current
+    val ext = GrimorioTheme.extendedColors
     val snackbarHostState = remember { SnackbarHostState() }
+
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showIndexToolsSheet by remember { mutableStateOf(false) }
     var showGlossarySheet by remember { mutableStateOf(false) }
     var showScrapbookSheet by remember { mutableStateOf(false) }
+
+    val isEpub = uiState.item?.format == BookFormat.EPUB
+    var isTextReflowMode by remember(uiState.item?.id, isEpub) {
+        mutableStateOf(isEpub)
+    }
+
     val paperTint = paperTintColor(userPrefs.paperTint, userPrefs.paperTintIntensity)
 
     LaunchedEffect(uiState.snackbarMessage) {
@@ -280,142 +338,188 @@ fun ReaderScreen(
         onSnackbarShown()
     }
 
+    val frameHorizontalPadding by animateDpAsState(
+        targetValue = if (uiState.isHudVisible) 20.dp else 0.dp,
+        label = "reader_frame_h_pad",
+    )
+    val frameTopPadding by animateDpAsState(
+        targetValue = if (uiState.isHudVisible) 118.dp else 0.dp,
+        label = "reader_frame_top_pad",
+    )
+    val frameBottomPadding by animateDpAsState(
+        targetValue = if (uiState.isHudVisible && uiState.totalPages > 0) 156.dp else 0.dp,
+        label = "reader_frame_bottom_pad",
+    )
+    val frameCornerRadius by animateDpAsState(
+        targetValue = if (uiState.isHudVisible) 24.dp else 0.dp,
+        label = "reader_frame_corner",
+    )
+
+    val outerBg = if (uiState.isHudVisible) MaterialTheme.colorScheme.background else Color.Black
+    val frameBg = if (uiState.isHudVisible) MaterialTheme.colorScheme.surfaceContainerLow else Color.Black
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(outerBg)
             .grayscale(userPrefs.readerGrayscale),
     ) {
-        when {
-            uiState.isLoading -> {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    modifier = Modifier.align(Alignment.Center),
+        // Area Lettura Centrale: Cornice lavanda tenue arrotondata (che si espande a tutto schermo in modalità immersiva)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = frameHorizontalPadding,
+                    end = frameHorizontalPadding,
+                    top = frameTopPadding,
+                    bottom = frameBottomPadding,
                 )
-            }
-            uiState.errorMessage != null || uiState.engine == null -> {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Icon(
-                        imageVector = GrimorioIcons.ErrorOutline,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(48.dp),
+                .clip(RoundedCornerShape(frameCornerRadius))
+                .background(frameBg)
+                .then(
+                    if (uiState.isHudVisible && userPrefs.highContrast) {
+                        Modifier.border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(frameCornerRadius))
+                    } else {
+                        Modifier
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                uiState.isLoading -> {
+                    CircularProgressIndicator(
+                        color = if (uiState.isHudVisible) MaterialTheme.colorScheme.primary else Color.White,
                     )
-                    Text(
-                        text = uiState.errorMessage ?: "Errore apertura documento",
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        FilledTonalButton(onClick = onNavigateBack, shape = CircleShape) {
-                            Text("Torna indietro", fontWeight = FontWeight.Bold)
-                        }
-                        Button(onClick = onRetryOpen, shape = CircleShape) {
-                            Text("Riprova", fontWeight = FontWeight.Bold)
+                }
+                uiState.errorMessage != null || uiState.engine == null -> {
+                    val errTextColor = if (uiState.isHudVisible) MaterialTheme.colorScheme.onSurface else Color.White
+                    Column(
+                        modifier = Modifier.padding(28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Icon(
+                            imageVector = GrimorioIcons.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(48.dp),
+                        )
+                        Text(
+                            text = uiState.errorMessage ?: "Errore apertura documento",
+                            color = errTextColor,
+                            style = MaterialTheme.typography.titleMedium,
+                            textAlign = TextAlign.Center,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            FilledTonalButton(onClick = onNavigateBack, shape = CircleShape) {
+                                Text("Torna indietro", fontWeight = FontWeight.Bold)
+                            }
+                            Button(onClick = onRetryOpen, shape = CircleShape) {
+                                Text("Riprova", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
-            }
-            else -> {
-                val engine = uiState.engine
-                val totalPages = uiState.totalPages.coerceAtLeast(1)
+                else -> {
+                    val engine = uiState.engine
+                    val totalPages = uiState.totalPages.coerceAtLeast(1)
 
-                if (uiState.readingDirection == ReadingDirection.VERTICAL_WEBTOON) {
-                    VerticalWebtoonViewport(
-                        documentKey = uiState.documentKey,
-                        engine = engine,
-                        totalPages = totalPages,
-                        currentPage = uiState.currentPage,
-                        autoCrop = uiState.autoCrop,
-                        volumeEvents = volumeEvents,
-                        onPageChanged = onPageChanged,
-                        onCenterTap = onToggleHud,
-                    )
-                } else {
-                    val isRtl = uiState.readingDirection == ReadingDirection.RTL
-                    val pagerState = rememberPagerState(
-                        initialPage = uiState.currentPage.coerceIn(0, totalPages - 1),
-                        pageCount = { totalPages },
-                    )
-
-                    // Sync Pager -> ViewModel
-                    LaunchedEffect(pagerState) {
-                        snapshotFlow { pagerState.settledPage }
-                            .distinctUntilChanged()
-                            .collect { page -> onPageChanged(page) }
-                    }
-
-                    // Sync external jumps (Slider / Volume keys) -> Pager
-                    LaunchedEffect(uiState.currentPage) {
-                        if (pagerState.currentPage != uiState.currentPage && !pagerState.isScrollInProgress) {
-                            pagerState.scrollToPage(uiState.currentPage)
-                        }
-                    }
-
-                    // Hardware Volume Buttons listener
-                    LaunchedEffect(volumeEvents, totalPages) {
-                        volumeEvents.collect { action ->
-                            val target = when (action) {
-                                VolumePageAction.NEXT_PAGE -> (pagerState.currentPage + 1).coerceAtMost(totalPages - 1)
-                                VolumePageAction.PREVIOUS_PAGE -> (pagerState.currentPage - 1).coerceAtLeast(0)
-                            }
-                            if (target != pagerState.currentPage) {
-                                pagerState.moveTo(target, animated = !reduceMotion)
-                            }
-                        }
-                    }
-
-                    HorizontalPager(
-                        state = pagerState,
-                        reverseLayout = isRtl,
-                        beyondViewportPageCount = 1,
-                        key = { index -> "page_$index" },
-                        modifier = Modifier.fillMaxSize(),
-                    ) { pageIndex ->
-                        ZoomableReaderPage(
+                    if (uiState.readingDirection == ReadingDirection.VERTICAL_WEBTOON) {
+                        VerticalWebtoonViewport(
                             documentKey = uiState.documentKey,
-                            pageIndex = pageIndex,
                             engine = engine,
-                            scaleType = uiState.scaleType,
-                            isCurrentPage = pagerState.currentPage == pageIndex,
-                            isRtl = isRtl,
+                            totalPages = totalPages,
+                            currentPage = uiState.currentPage,
                             autoCrop = uiState.autoCrop,
-                            smartDark = userPrefs.smartDarkManga,
-                            paperTint = paperTint,
-                            smartPanel = userPrefs.smartPanelView,
-                            tapZonePreset = userPrefs.tapZonePreset,
-                            autoFitDoubleSpreads = userPrefs.autoFitDoubleSpreads,
-                            onLeftZoneTap = {
-                                val nextTarget = if (isRtl) {
-                                    (pagerState.currentPage + 1).coerceAtMost(totalPages - 1)
-                                } else {
-                                    (pagerState.currentPage - 1).coerceAtLeast(0)
-                                }
-                                coroutineScope.launch { pagerState.moveTo(nextTarget, animated = !reduceMotion) }
-                            },
-                            onCenterZoneTap = onToggleHud,
-                            onRightZoneTap = {
-                                val nextTarget = if (isRtl) {
-                                    (pagerState.currentPage - 1).coerceAtLeast(0)
-                                } else {
-                                    (pagerState.currentPage + 1).coerceAtMost(totalPages - 1)
-                                }
-                                coroutineScope.launch { pagerState.moveTo(nextTarget, animated = !reduceMotion) }
-                            },
+                            volumeEvents = volumeEvents,
+                            onPageChanged = onPageChanged,
+                            onCenterTap = onToggleHud,
                         )
+                    } else {
+                        val isRtl = uiState.readingDirection == ReadingDirection.RTL
+                        val pagerState = rememberPagerState(
+                            initialPage = uiState.currentPage.coerceIn(0, totalPages - 1),
+                            pageCount = { totalPages },
+                        )
+
+                        // Sync Pager -> ViewModel
+                        LaunchedEffect(pagerState) {
+                            snapshotFlow { pagerState.settledPage }
+                                .distinctUntilChanged()
+                                .collect { page -> onPageChanged(page) }
+                        }
+
+                        // Sync external jumps (Slider / Buttons / Volume keys) -> Pager
+                        LaunchedEffect(uiState.currentPage) {
+                            if (pagerState.currentPage != uiState.currentPage && !pagerState.isScrollInProgress) {
+                                if (reduceMotion) {
+                                    pagerState.scrollToPage(uiState.currentPage)
+                                } else {
+                                    pagerState.animateScrollToPage(uiState.currentPage)
+                                }
+                            }
+                        }
+
+                        // Hardware Volume Buttons listener
+                        LaunchedEffect(volumeEvents, totalPages) {
+                            volumeEvents.collect { action ->
+                                val target = when (action) {
+                                    VolumePageAction.NEXT_PAGE -> (pagerState.currentPage + 1).coerceAtMost(totalPages - 1)
+                                    VolumePageAction.PREVIOUS_PAGE -> (pagerState.currentPage - 1).coerceAtLeast(0)
+                                }
+                                if (target != pagerState.currentPage) {
+                                    pagerState.moveTo(target, animated = !reduceMotion)
+                                }
+                            }
+                        }
+
+                        HorizontalPager(
+                            state = pagerState,
+                            reverseLayout = isRtl,
+                            beyondViewportPageCount = 1,
+                            key = { index -> "page_$index" },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(if (uiState.isHudVisible) 8.dp else 0.dp),
+                        ) { pageIndex ->
+                            ZoomableReaderPage(
+                                documentKey = uiState.documentKey,
+                                pageIndex = pageIndex,
+                                engine = engine,
+                                scaleType = uiState.scaleType,
+                                isCurrentPage = pagerState.currentPage == pageIndex,
+                                isRtl = isRtl,
+                                autoCrop = uiState.autoCrop,
+                                smartDark = userPrefs.smartDarkManga,
+                                paperTint = paperTint,
+                                smartPanel = userPrefs.smartPanelView,
+                                tapZonePreset = userPrefs.tapZonePreset,
+                                autoFitDoubleSpreads = userPrefs.autoFitDoubleSpreads,
+                                onLeftZoneTap = {
+                                    val nextTarget = if (isRtl) {
+                                        (pagerState.currentPage + 1).coerceAtMost(totalPages - 1)
+                                    } else {
+                                        (pagerState.currentPage - 1).coerceAtLeast(0)
+                                    }
+                                    coroutineScope.launch { pagerState.moveTo(nextTarget, animated = !reduceMotion) }
+                                },
+                                onCenterZoneTap = onToggleHud,
+                                onRightZoneTap = {
+                                    val nextTarget = if (isRtl) {
+                                        (pagerState.currentPage - 1).coerceAtLeast(0)
+                                    } else {
+                                        (pagerState.currentPage + 1).coerceAtMost(totalPages - 1)
+                                    }
+                                    coroutineScope.launch { pagerState.moveTo(nextTarget, animated = !reduceMotion) }
+                                },
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Quick Peek (pinned reference pages) + "Prossimo nell'ordine"
+        // Quick Peek (pinned reference pages)
         val peekEngine = uiState.engine
         if (peekEngine != null && uiState.readingDirection != ReadingDirection.VERTICAL_WEBTOON) {
             QuickPeekLayer(
@@ -428,9 +532,11 @@ fun ReaderScreen(
                 paperTint = paperTint,
             )
         }
+
+        // "Prossimo nell'ordine" pill when HUD is hidden on last page
         val nextInOrder = uiState.nextInOrder
-        if (nextInOrder != null && uiState.totalPages > 0 && uiState.currentPage >= uiState.totalPages - 1) {
-            androidx.compose.material3.ExtendedFloatingActionButton(
+        if (!uiState.isHudVisible && nextInOrder != null && uiState.totalPages > 0 && uiState.currentPage >= uiState.totalPages - 1) {
+            ExtendedFloatingActionButton(
                 onClick = { onOpenNextInOrder(nextInOrder.first) },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -441,20 +547,20 @@ fun ReaderScreen(
                 Text(
                     text = "Prossimo nell'ordine: ${nextInOrder.second}",
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                     fontWeight = FontWeight.Bold,
                 )
             }
         }
 
-        // Spring-Animated Top Bar HUD
+        // ───────────────────── 03 · Top Bar + Sub-bar Controlli Rapidi ─────────────────────
         AnimatedVisibility(
             visible = uiState.isHudVisible,
             enter = if (reduceMotion) EnterTransition.None else slideInVertically(
                 initialOffsetY = { -it },
                 animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioLowBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium,
                 ),
             ) + fadeIn(),
             exit = if (reduceMotion) ExitTransition.None else slideOutVertically(
@@ -464,118 +570,95 @@ fun ReaderScreen(
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-                shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
-                border = if (userPrefs.highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
+                color = MaterialTheme.colorScheme.background,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = GrimorioIcons.ArrowBack,
-                            contentDescription = "Chiudi lettore",
-                        )
-                    }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    GrimorioTopBar(
+                        title = uiState.item?.title ?: "Lettore",
+                        onNavigateBack = onNavigateBack,
+                        backContentDescription = "Chiudi lettore",
+                        trailingContent = {
+                            GrimorioCircleIconButton(
+                                icon = GrimorioIcons.Settings,
+                                contentDescription = "Impostazioni lettura",
+                                onClick = { showSettingsSheet = true },
+                            )
+                        },
+                    )
 
-                    Column(
+                    // Sub-bar controlli rapidi: Segmented pill "Testo" | "Tavole" + Badge formato
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 8.dp),
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 20.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = uiState.item?.title ?: "Lettura",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        ReaderModeSegmentedPill(
+                            isTextSelected = isTextReflowMode,
+                            onSelectText = {
+                                isTextReflowMode = true
+                                onUpdateSettings(
+                                    uiState.readingDirection,
+                                    ReaderScaleType.FIT_WIDTH,
+                                    uiState.autoCrop,
+                                    uiState.keepScreenOn,
+                                    uiState.isFolderLevelOverride,
+                                )
+                            },
+                            onSelectBoards = {
+                                isTextReflowMode = false
+                                onUpdateSettings(
+                                    uiState.readingDirection,
+                                    ReaderScaleType.FIT_PAGE,
+                                    uiState.autoCrop,
+                                    uiState.keepScreenOn,
+                                    uiState.isFolderLevelOverride,
+                                )
+                            },
                         )
-                        if (uiState.totalPages > 0) {
-                            Text(
-                                text = "Pagina ${uiState.currentPage + 1} di ${uiState.totalPages}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (uiState.isCurrentPageBookmarked) {
+                                Surface(
+                                    onClick = onToggleBookmark,
+                                    shape = CircleShape,
+                                    color = ext.iconCircleContainer,
+                                ) {
+                                    Icon(
+                                        imageVector = GrimorioIcons.BookmarkFilled,
+                                        contentDescription = "Segnalibro attivo",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .padding(6.dp)
+                                            .size(16.dp),
+                                    )
+                                }
+                            }
+
+                            GrimorioPillBadge(
+                                text = uiState.item?.format?.name ?: "CBZ",
+                                containerColor = ext.iconCircleContainer,
+                                contentColor = MaterialTheme.colorScheme.primary,
                             )
                         }
-                    }
-
-                    // Action: Personal Series Glossary
-                    IconButton(
-                        onClick = { showGlossarySheet = true },
-                        enabled = uiState.item != null,
-                    ) {
-                        Icon(
-                            imageVector = GrimorioIcons.Notes,
-                            contentDescription = "Glossario personale della serie",
-                        )
-                    }
-
-                    // Action: Scrapbook Capture (Crop / Full Page / Quote)
-                    IconButton(
-                        onClick = { showScrapbookSheet = true },
-                        enabled = uiState.engine != null,
-                    ) {
-                        Icon(
-                            imageVector = GrimorioIcons.ContentCut,
-                            contentDescription = "Salva nello Scrapbook",
-                        )
-                    }
-
-                    // Action: "Imposta questa pagina come copertina"
-                    IconButton(
-                        onClick = onSetPageAsCover,
-                        enabled = !uiState.isSettingCover && uiState.engine != null,
-                    ) {
-                        if (uiState.isSettingCover) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = GrimorioIcons.Image,
-                                contentDescription = "Imposta questa pagina come copertina",
-                            )
-                        }
-                    }
-
-                    // Action: Toggle Bookmark
-                    IconButton(onClick = onToggleBookmark) {
-                        Icon(
-                            imageVector = if (uiState.isCurrentPageBookmarked) {
-                                GrimorioIcons.BookmarkFilled
-                            } else {
-                                GrimorioIcons.BookmarkOutline
-                            },
-                            tint = if (uiState.isCurrentPageBookmarked) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            contentDescription = if (uiState.isCurrentPageBookmarked) {
-                                "Rimuovi segnalibro da pagina ${uiState.currentPage + 1}"
-                            } else {
-                                "Aggiungi segnalibro a pagina ${uiState.currentPage + 1}"
-                            },
-                        )
                     }
                 }
             }
         }
 
-        // Spring-Animated Bottom Bar HUD (Page Slider + Quick Settings)
+        // ───────────────────── 03 · Bottom Bar di Navigazione ─────────────────────
         AnimatedVisibility(
             visible = uiState.isHudVisible && uiState.totalPages > 0,
             enter = if (reduceMotion) EnterTransition.None else slideInVertically(
                 initialOffsetY = { it },
                 animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioLowBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium,
                 ),
             ) + fadeIn(),
             exit = if (reduceMotion) ExitTransition.None else slideOutVertically(
@@ -584,53 +667,152 @@ fun ReaderScreen(
             ) + fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
+            val totalPages = uiState.totalPages.coerceAtLeast(1)
+            val currentOneBased = (uiState.currentPage + 1).coerceIn(1, totalPages)
+            val percent = ((currentOneBased.toFloat() / totalPages.toFloat()) * 100f)
+                .roundToInt()
+                .coerceIn(0, 100)
+            val isOnLastPage = uiState.currentPage >= totalPages - 1
+
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-                shape = RoundedCornerShape(28.dp),
-                border = if (userPrefs.highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                color = MaterialTheme.colorScheme.background,
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    // 1. Slider / Progress bar lineare viola a tutta larghezza
+                    val isRtlSlider = uiState.readingDirection == ReadingDirection.RTL
+                    CompositionLocalProvider(
+                        LocalLayoutDirection provides if (isRtlSlider) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                    ) {
+                        Slider(
+                            value = uiState.currentPage.toFloat(),
+                            onValueChange = { raw ->
+                                onPageChanged(raw.roundToInt())
+                            },
+                            valueRange = 0f..(totalPages - 1).coerceAtLeast(1).toFloat(),
+                            enabled = totalPages > 1,
+                            colors = SliderDefaults.colors(
+                                thumbColor = MaterialTheme.colorScheme.primary,
+                                activeTrackColor = MaterialTheme.colorScheme.primary,
+                                inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainer,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(26.dp)
+                                .semantics {
+                                    contentDescription = "Avanzamento pagine"
+                                    stateDescription = "Pagina $currentOneBased di $totalPages"
+                                },
+                        )
+                    }
+
+                    // 2. Sotto la barra: a sinistra "Pagina X di Y", a destra "X %"
                     Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            text = "${uiState.currentPage + 1}/${uiState.totalPages}",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.ExtraBold,
+                            text = "Pagina $currentOneBased di $totalPages",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "$percent %",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+
+                    // 3. Riga pulsanti in basso: [≡]  [[ ]]  [<]  [   > Avanti   ]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // Cerchio menu / indice (≡)
+                        GrimorioCircleIconButton(
+                            icon = GrimorioIcons.Menu,
+                            contentDescription = "Indice e strumenti",
+                            size = 44.dp,
+                            onClick = { showIndexToolsSheet = true },
                         )
 
-                        val isRtlSlider = uiState.readingDirection == ReadingDirection.RTL
-                        CompositionLocalProvider(
-                            LocalLayoutDirection provides if (isRtlSlider) LayoutDirection.Rtl else LayoutDirection.Ltr,
-                        ) {
-                            Slider(
-                                value = uiState.currentPage.toFloat(),
-                                onValueChange = { raw ->
-                                    onPageChanged(raw.roundToInt())
-                                },
-                                valueRange = 0f..(uiState.totalPages - 1).coerceAtLeast(1).toFloat(),
-                                enabled = uiState.totalPages > 1,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .semantics {
-                                        contentDescription = "Avanzamento pagine"
-                                        stateDescription = "Pagina ${uiState.currentPage + 1} di ${uiState.totalPages}"
-                                    },
-                            )
-                        }
+                        // Cerchio adattamento schermo ([ ])
+                        GrimorioCircleIconButton(
+                            icon = GrimorioIcons.FitScreen,
+                            contentDescription = "Cambia adattamento pagina",
+                            size = 44.dp,
+                            onClick = {
+                                val nextScale = when (uiState.scaleType) {
+                                    ReaderScaleType.FIT_PAGE -> ReaderScaleType.FIT_WIDTH
+                                    ReaderScaleType.FIT_WIDTH -> ReaderScaleType.FIT_HEIGHT
+                                    ReaderScaleType.FIT_HEIGHT, ReaderScaleType.ORIGINAL -> ReaderScaleType.FIT_PAGE
+                                }
+                                onUpdateSettings(
+                                    uiState.readingDirection,
+                                    nextScale,
+                                    uiState.autoCrop,
+                                    uiState.keepScreenOn,
+                                    uiState.isFolderLevelOverride,
+                                )
+                            },
+                        )
 
-                        IconButton(onClick = { showSettingsSheet = true }) {
+                        // Cerchio pagina precedente (<)
+                        GrimorioCircleIconButton(
+                            icon = GrimorioIcons.ChevronLeft,
+                            contentDescription = "Pagina precedente",
+                            size = 44.dp,
+                            enabled = uiState.currentPage > 0,
+                            onClick = {
+                                if (uiState.currentPage > 0) {
+                                    onPageChanged(uiState.currentPage - 1)
+                                }
+                            },
+                        )
+
+                        // Pillola viola piena più larga a destra: > Avanti
+                        Button(
+                            onClick = {
+                                if (!isOnLastPage) {
+                                    onPageChanged(uiState.currentPage + 1)
+                                } else if (nextInOrder != null) {
+                                    onOpenNextInOrder(nextInOrder.first)
+                                }
+                            },
+                            enabled = !isOnLastPage || nextInOrder != null,
+                            shape = GrimorioShapes.Pill,
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                        ) {
                             Icon(
-                                imageVector = GrimorioIcons.Tune,
-                                contentDescription = "Impostazioni lettura",
+                                imageVector = GrimorioIcons.ChevronRight,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isOnLastPage && nextInOrder != null) "Prossimo vol." else "Avanti",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -643,7 +825,7 @@ fun ReaderScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = if (uiState.isHudVisible) 96.dp else 16.dp),
+                .padding(bottom = if (uiState.isHudVisible) 160.dp else 16.dp),
         )
 
         // Filtro lettura notturna: sopra a pagine e barre, caldo e scuro, non intercetta i tocchi.
@@ -654,6 +836,36 @@ fun ReaderScreen(
                     .background(Color(0xFF1F0F00).copy(alpha = userPrefs.nightDimmerLevel * 0.85f)),
             )
         }
+    }
+
+    if (showIndexToolsSheet) {
+        ReaderIndexAndToolsSheet(
+            currentPage = uiState.currentPage,
+            totalPages = uiState.totalPages,
+            bookmarkedPages = uiState.bookmarkedPages,
+            isCurrentPageBookmarked = uiState.isCurrentPageBookmarked,
+            isSettingCover = uiState.isSettingCover,
+            hasItem = uiState.item != null,
+            hasEngine = uiState.engine != null,
+            onJumpToPage = { pageIdx ->
+                showIndexToolsSheet = false
+                onPageChanged(pageIdx)
+            },
+            onToggleBookmark = onToggleBookmark,
+            onOpenScrapbookCapture = {
+                showIndexToolsSheet = false
+                showScrapbookSheet = true
+            },
+            onOpenGlossary = {
+                showIndexToolsSheet = false
+                showGlossarySheet = true
+            },
+            onSetPageAsCover = {
+                showIndexToolsSheet = false
+                onSetPageAsCover()
+            },
+            onDismiss = { showIndexToolsSheet = false },
+        )
     }
 
     if (showSettingsSheet) {
@@ -701,6 +913,258 @@ fun ReaderScreen(
             onSaveQuote = onSaveScrapbookQuote,
             onDismiss = { showScrapbookSheet = false },
         )
+    }
+}
+
+@Composable
+private fun ReaderModeSegmentedPill(
+    isTextSelected: Boolean,
+    onSelectText: () -> Unit,
+    onSelectBoards: () -> Unit,
+) {
+    val ext = GrimorioTheme.extendedColors
+    val highContrast = LocalUserPreferences.current.highContrast
+
+    Surface(
+        shape = GrimorioShapes.Pill,
+        color = ext.topBarCircleContainer,
+        border = if (highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
+    ) {
+        Row(
+            modifier = Modifier.padding(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SegmentedPillOption(
+                label = "Testo",
+                selected = isTextSelected,
+                onClick = onSelectText,
+            )
+            SegmentedPillOption(
+                label = "Tavole",
+                selected = !isTextSelected,
+                onClick = onSelectBoards,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SegmentedPillOption(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = GrimorioShapes.Pill,
+        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ReaderIndexAndToolsSheet(
+    currentPage: Int,
+    totalPages: Int,
+    bookmarkedPages: Set<Int>,
+    isCurrentPageBookmarked: Boolean,
+    isSettingCover: Boolean,
+    hasItem: Boolean,
+    hasEngine: Boolean,
+    onJumpToPage: (Int) -> Unit,
+    onToggleBookmark: () -> Unit,
+    onOpenScrapbookCapture: () -> Unit,
+    onOpenGlossary: () -> Unit,
+    onSetPageAsCover: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                text = "Indice e strumenti",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Black,
+            )
+
+            // Quick Actions
+            ReaderToolActionCard(
+                icon = if (isCurrentPageBookmarked) GrimorioIcons.BookmarkFilled else GrimorioIcons.BookmarkOutline,
+                title = if (isCurrentPageBookmarked) {
+                    "Rimuovi segnalibro da pagina ${currentPage + 1}"
+                } else {
+                    "Aggiungi segnalibro a pagina ${currentPage + 1}"
+                },
+                subtitle = "Salva questa pagina per ritrovarla subito",
+                onClick = onToggleBookmark,
+            )
+
+            if (hasEngine) {
+                ReaderToolActionCard(
+                    icon = GrimorioIcons.ContentCut,
+                    title = "Salva nello Scrapbook",
+                    subtitle = "Ritaglia una vignetta, salva l'intera tavola o annota una citazione",
+                    onClick = onOpenScrapbookCapture,
+                )
+
+                ReaderToolActionCard(
+                    icon = GrimorioIcons.Image,
+                    title = "Imposta questa pagina come copertina",
+                    subtitle = if (isSettingCover) "Salvataggio copertina in corso…" else "Usa la pagina ${currentPage + 1} come copertina del volume",
+                    onClick = onSetPageAsCover,
+                )
+            }
+
+            if (hasItem) {
+                ReaderToolActionCard(
+                    icon = GrimorioIcons.Notes,
+                    title = "Glossario personale della serie",
+                    subtitle = "Consulta o aggiungi note su personaggi e luoghi",
+                    onClick = onOpenGlossary,
+                )
+            }
+
+            // Bookmarked Pages Jump List
+            if (bookmarkedPages.isNotEmpty()) {
+                HorizontalDivider()
+                GrimorioOverlineLabel(text = "SEGNALIBRI SALVATI (${bookmarkedPages.size})")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    bookmarkedPages.sorted().forEach { pageIdx ->
+                        Surface(
+                            onClick = { onJumpToPage(pageIdx) },
+                            shape = CircleShape,
+                            color = if (pageIdx == currentPage) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            contentColor = if (pageIdx == currentPage) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        ) {
+                            Text(
+                                text = "Pag. ${pageIdx + 1}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Quick Milestone Jumps (Inizio / 25% / 50% / 75% / Fine)
+            if (totalPages > 4) {
+                HorizontalDivider()
+                GrimorioOverlineLabel(text = "SALTO RAPIDO")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val milestones = listOf(
+                        "Inizio" to 0,
+                        "25%" to (totalPages * 0.25f).roundToInt().coerceIn(0, totalPages - 1),
+                        "50%" to (totalPages * 0.50f).roundToInt().coerceIn(0, totalPages - 1),
+                        "Fine" to (totalPages - 1),
+                    )
+                    milestones.forEach { (label, targetIdx) ->
+                        Surface(
+                            onClick = { onJumpToPage(targetIdx) },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 10.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun ReaderToolActionCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val ext = GrimorioTheme.extendedColors
+    Surface(
+        onClick = onClick,
+        shape = GrimorioShapes.ListCard,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(ext.iconCircleContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                imageVector = GrimorioIcons.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -841,7 +1305,11 @@ private fun ReaderQuickSettingsSheet(
 ) {
     var applyToFolder by remember(isFolderLevelOverride) { mutableStateOf(isFolderLevelOverride) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -856,11 +1324,10 @@ private fun ReaderQuickSettingsSheet(
                 fontWeight = FontWeight.Black,
             )
 
-            // Explicit button for "Imposta questa pagina come copertina" also accessible here
             Surface(
                 onClick = onSetPageAsCover,
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -871,19 +1338,19 @@ private fun ReaderQuickSettingsSheet(
                     Icon(
                         imageVector = GrimorioIcons.Image,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        tint = MaterialTheme.colorScheme.primary,
                     )
                     Text(
                         text = "Imposta questa pagina come copertina",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
 
             Text(
-                text = "Modalità di lettura",
+                text = "Direzione delle tavole",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
             )
@@ -911,7 +1378,7 @@ private fun ReaderQuickSettingsSheet(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val scales = listOf(
-                        ReaderScaleType.FIT_PAGE to "Pagina intera",
+                        ReaderScaleType.FIT_PAGE to "Adatta allo schermo",
                         ReaderScaleType.FIT_WIDTH to "Larghezza",
                         ReaderScaleType.FIT_HEIGHT to "Altezza",
                     )

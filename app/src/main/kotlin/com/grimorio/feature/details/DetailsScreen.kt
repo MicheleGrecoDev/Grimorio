@@ -1,6 +1,5 @@
 package com.grimorio.feature.details
 
-import com.grimorio.app.ui.icons.GrimorioIcons
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -38,25 +38,22 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.MotionScheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,19 +64,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import com.grimorio.app.di.LocalAppContainer
-import com.grimorio.feature.glossary.SeriesGlossarySheet
-import com.grimorio.feature.history.ClearItemHistoryDialog
+import com.grimorio.app.ui.components.GrimorioCircleIconButton
+import com.grimorio.app.ui.components.GrimorioOverlineLabel
+import com.grimorio.app.ui.components.GrimorioPrimaryPillButton
+import com.grimorio.app.ui.components.GrimorioTopBar
+import com.grimorio.app.ui.icons.GrimorioIcons
+import com.grimorio.app.ui.theme.GrimorioShapes
+import com.grimorio.app.ui.theme.GrimorioTypeTokens
 import com.grimorio.app.ui.theme.LocalIsDarkTheme
 import com.grimorio.app.ui.theme.LocalUserPreferences
 import com.grimorio.app.ui.theme.rememberBoundsTransform
@@ -87,8 +94,13 @@ import com.grimorio.core.model.BookCategory
 import com.grimorio.core.model.Bookmark
 import com.grimorio.core.model.LibraryItem
 import com.grimorio.core.model.ReadingStatus
+import com.grimorio.core.model.util.italianLabel
+import com.grimorio.core.model.util.readableLocation
+import com.grimorio.feature.glossary.SeriesGlossarySheet
+import com.grimorio.feature.history.ClearItemHistoryDialog
 import java.io.File
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -174,6 +186,7 @@ fun DetailsScreen(
     val highContrast = userPrefs.highContrast
     val cardBorder = if (highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null
     val baseScheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
 
     var extractedSeeds by remember { mutableStateOf<CoverPaletteGenerator.ExtractedSeedColors?>(null) }
     LaunchedEffect(item?.coverCachePath, useCoverColors) {
@@ -204,7 +217,6 @@ fun DetailsScreen(
         onFeedbackShown()
     }
 
-    // Il tema annidato eredita forme, tipografia (font accessibile incluso) e movimento dal tema globale.
     val inheritedShapes = MaterialTheme.shapes
     val inheritedTypography = MaterialTheme.typography
     val inheritedMotion = MaterialTheme.motionScheme
@@ -216,22 +228,51 @@ fun DetailsScreen(
         typography = inheritedTypography,
     ) {
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
-                TopAppBar(
-                    title = {},
-                    navigationIcon = {
-                        IconButton(onClick = onNavigateBack) {
-                            Icon(
-                                imageVector = GrimorioIcons.ArrowBack,
-                                contentDescription = "Indietro",
+                GrimorioTopBar(
+                    title = "Scheda contenuto",
+                    onNavigateBack = onNavigateBack,
+                    trailingContent = if (item != null) {
+                        {
+                            GrimorioCircleIconButton(
+                                icon = GrimorioIcons.Edit,
+                                contentDescription = "Modifica metadati",
+                                onClick = { showMetadataEditor = true },
                             )
                         }
+                    } else {
+                        null
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0f),
-                    ),
                 )
+            },
+            bottomBar = {
+                if (!uiState.isLoading && item != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.background,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                            ) {
+                                GrimorioPrimaryPillButton(
+                                    text = "Apri nel lettore →",
+                                    onClick = { onOpenReader(null) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
             },
         ) { innerPadding ->
             if (uiState.isLoading || item == null) {
@@ -244,391 +285,300 @@ fun DetailsScreen(
                     CircularProgressIndicator()
                 }
             } else {
+                val progress = item.progress
+                val totalPages = progress?.totalPages ?: 0
+                val pagesMiniValue = when {
+                    totalPages > 0 && item.readingStatus == ReadingStatus.COMPLETED -> "$totalPages / $totalPages"
+                    totalPages > 0 && item.readingStatus == ReadingStatus.READING -> "${(progress?.currentPage ?: 0) + 1} / $totalPages"
+                    totalPages > 0 -> "$totalPages"
+                    else -> "—"
+                }
+                val progressPctValue = when (item.readingStatus) {
+                    ReadingStatus.COMPLETED -> "100 %"
+                    ReadingStatus.READING -> "${((progress?.progressPercent ?: 0f) * 100f).roundToInt().coerceIn(0, 100)} %"
+                    ReadingStatus.UNREAD -> "0 %"
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                    MaterialTheme.colorScheme.background,
-                                    MaterialTheme.colorScheme.background,
-                                ),
-                            ),
-                        )
                         .verticalScroll(rememberScrollState())
                         .padding(innerPadding)
-                        .padding(horizontal = 24.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(22.dp),
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    // Hero Cover + Core Metadata Header
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        with(sharedTransitionScope) {
-                            Box(
-                                modifier = Modifier
-                                    .width(142.dp)
-                                    .aspectRatio(0.70f)
-                                    .clip(RoundedCornerShape(24.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                    .then(
-                                        if (highContrast) {
-                                            Modifier.border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(24.dp))
-                                        } else {
-                                            Modifier
-                                        },
-                                    )
-                                    .sharedElement(
-                                        rememberSharedContentState(key = sharedTransitionKey),
-                                        animatedVisibilityScope = animatedVisibilityScope,
-                                        boundsTransform = rememberBoundsTransform(),
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (!item.coverCachePath.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = File(item.coverCachePath),
-                                        contentDescription = item.talkBackDescription(),
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = GrimorioIcons.AutoStories,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(48.dp),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-                        }
-
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                ) {
-                                    Text(
-                                        text = when (item.category) {
-                                            BookCategory.MANGA -> "MANGA"
-                                            BookCategory.COMIC -> "COMIC"
-                                            BookCategory.BOOK -> "LIBRO"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    )
-                                }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                ) {
-                                    Text(
-                                        text = item.format.name,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    )
-                                }
-                            }
-
-                            Text(
-                                text = item.title,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Black,
-                            )
-
-                            if (!item.author.isNullOrBlank()) {
-                                Text(
-                                    text = item.author,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-
-                            val seriesInfo = buildList {
-                                item.seriesName?.takeIf { it.isNotBlank() }?.let { add(it) }
-                                item.volumeNumber?.let { vol ->
-                                    val cleanVol = if (vol == vol.toInt().toFloat()) {
-                                        vol.toInt().toString()
-                                    } else {
-                                        vol.toString()
-                                    }
-                                    add("Vol. $cleanVol")
-                                }
-                            }.joinToString(" • ")
-
-                            if (seriesInfo.isNotBlank()) {
-                                Text(
-                                    text = seriesInfo,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-
-                    // Primary Pill CTA ("Leggi" / "Continua") immediately visible above the fold
-                    val progress = item.progress
-                    val primaryCtaLabel = when {
-                        progress != null && progress.totalPages > 0 && item.readingStatus == ReadingStatus.READING ->
-                            "Continua (Pagina ${progress.currentPage + 1} di ${progress.totalPages})"
-                        item.readingStatus == ReadingStatus.COMPLETED ->
-                            "Rileggi volume"
-                        else -> "Leggi"
-                    }
-
-                    Button(
-                        onClick = { onOpenReader(null) },
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(62.dp),
-                    ) {
-                        Icon(
-                            imageVector = GrimorioIcons.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(26.dp),
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = primaryCtaLabel,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                        )
-                    }
-
-                    // Essential Progress & Time Card (always visible)
+                    // 1. Hero Copertina: Grande riquadro lavanda chiaro che incornicia al centro la copertina
                     Card(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = GrimorioShapes.HeroCard,
                         border = cardBorder,
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 26.dp, horizontal = 24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            with(sharedTransitionScope) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(152.dp)
+                                        .aspectRatio(0.70f)
+                                        .shadow(elevation = 10.dp, shape = GrimorioShapes.CoverInner, clip = false)
+                                        .clip(GrimorioShapes.CoverInner)
+                                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                                        .then(
+                                            if (highContrast) {
+                                                Modifier.border(1.dp, MaterialTheme.colorScheme.outline, GrimorioShapes.CoverInner)
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .sharedElement(
+                                            rememberSharedContentState(key = sharedTransitionKey),
+                                            animatedVisibilityScope = animatedVisibilityScope,
+                                            boundsTransform = rememberBoundsTransform(),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (!item.coverCachePath.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = File(item.coverCachePath),
+                                            contentDescription = item.talkBackDescription(),
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(12.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = GrimorioIcons.AutoStories,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(38.dp),
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                            Text(
+                                                text = "COPERTINA",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 1.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. Intestazione: Titolo grande e audace + etichetta piccola uppercase AUTORE
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        val authorLabel = buildList {
+                            item.author?.takeIf { it.isNotBlank() }?.let { add(it) }
+                            item.seriesName?.takeIf { it.isNotBlank() }?.let { s ->
+                                val volStr = item.volumeNumber?.let { vol ->
+                                    val clean = if (vol == vol.toInt().toFloat()) vol.toInt().toString() else vol.toString()
+                                    "$s · VOL. $clean"
+                                } ?: s
+                                add(volStr)
+                            }
+                        }.joinToString("  •  ").ifBlank {
+                            when (item.category) {
+                                BookCategory.MANGA -> "MANGA · ${item.displayFolderName}"
+                                BookCategory.COMIC -> "COMIC · ${item.displayFolderName}"
+                                BookCategory.BOOK -> "LIBRO · ${item.displayFolderName}"
+                            }
+                        }
+
+                        GrimorioOverlineLabel(
+                            text = authorLabel,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    // 3. Griglia 3 Mini-Card Info (FORMATO | PAGINE | AVANZAMENTO)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        MiniInfoCard(
+                            label = "FORMATO",
+                            value = item.format.name,
+                            border = cardBorder,
+                            modifier = Modifier.weight(1f),
+                        )
+                        MiniInfoCard(
+                            label = "PAGINE",
+                            value = pagesMiniValue,
+                            border = cardBorder,
+                            modifier = Modifier.weight(1f),
+                        )
+                        MiniInfoCard(
+                            label = "AVANZAMENTO",
+                            value = progressPctValue,
+                            border = cardBorder,
+                            highlightValue = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    // 4. Box Descrizione (trama/dettagli, tempo di lettura stimato, percorso SAF)
+                    Card(
+                        shape = GrimorioShapes.ListCard,
+                        border = cardBorder,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                         ),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = "Avanzamento",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    text = uiState.pageCounterLabel,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.ExtraBold,
-                                )
-                            }
-                            LinearProgressIndicator(
-                                progress = {
-                                    when (item.readingStatus) {
-                                        ReadingStatus.COMPLETED -> 1f
-                                        ReadingStatus.READING -> progress?.progressPercent ?: 0f
-                                        ReadingStatus.UNREAD -> 0f
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(CircleShape),
+                            GrimorioOverlineLabel(
+                                text = "DESCRIZIONE",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
+
+                            val categoryDesc = when (item.category) {
+                                BookCategory.BOOK -> "Libro singolo"
+                                BookCategory.COMIC -> "Volume Comic"
+                                BookCategory.MANGA -> "Volume Manga"
+                            }
+
+                            Text(
+                                text = "$categoryDesc in formato ${item.format.name} · ${uiState.pageCounterLabel}.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+
+                            Text(
+                                text = "Tempo di lettura: ${uiState.readingTimeLabel}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+
+                            SelectionContainer {
                                 Text(
-                                    text = "Tempo di lettura",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    text = uiState.readingTimeLabel,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    text = "Percorso SAF: ${item.readableLocation()}\nFile: ${item.fileName} (${formatBytes(item.fileSize)})" +
+                                        if (item.isUserEdited) " · Metadati personalizzati" else "",
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight = FontWeight.SemiBold,
                                 )
                             }
                         }
                     }
 
-                    ReadingLocationAndStatusCard(
-                        item = item,
-                        pageCounterLabel = uiState.pageCounterLabel,
-                        readingTimeLabel = uiState.readingTimeLabel,
-                        cardBorder = cardBorder,
-                        onSetStatus = onSetStatus,
-                        onClearHistory = { showClearHistoryDialog = true },
-                    )
-
-                    // Quick Actions Row: Modifica Metadati & Segna come letto
-                    Row(
+                    // 5. Stato di lettura & Azioni avanzate preservate nello stesso stile a card e pillole
+                    Card(
+                        shape = GrimorioShapes.ListCard,
+                        border = cardBorder,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        FilledTonalButton(
-                            onClick = { showMetadataEditor = true },
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp),
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Icon(
-                                imageVector = GrimorioIcons.Edit,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                            GrimorioOverlineLabel(
+                                text = "STATO E STRUMENTI",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Modifica Metadati",
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
 
-                        OutlinedButton(
-                            onClick = onToggleCompleted,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp),
-                        ) {
-                            Icon(
-                                imageVector = GrimorioIcons.CheckCircle,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (item.readingStatus == ReadingStatus.COMPLETED) {
-                                    "Letto ✓"
-                                } else {
-                                    "Segna come letto"
-                                },
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-
-                    // Series Glossary & Scrapbook quick access row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = { showGlossarySheet = true },
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = GrimorioIcons.Notes,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Glossario Serie",
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-
-                        if (uiState.scrapbookEntries.isNotEmpty()) {
-                            FilledTonalButton(
-                                onClick = onOpenScrapbook,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Icon(
-                                    imageVector = GrimorioIcons.ContentCut,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
+                                ReadingStatus.entries.forEach { status ->
+                                    val selected = item.readingStatus == status
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                            onSetStatus(status)
+                                        },
+                                        shape = CircleShape,
+                                        label = {
+                                            Text(
+                                                text = status.italianLabel(),
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                        ),
+                                        border = null,
+                                    )
+                                }
+                            }
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                DetailToolPill(
+                                    icon = GrimorioIcons.CheckCircle,
+                                    label = if (item.readingStatus == ReadingStatus.COMPLETED) "Letto ✓" else "Segna letto",
+                                    onClick = onToggleCompleted,
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Scrapbook (${uiState.scrapbookEntries.size})",
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                DetailToolPill(
+                                    icon = GrimorioIcons.Notes,
+                                    label = "Glossario Serie",
+                                    onClick = { showGlossarySheet = true },
+                                )
+                                if (uiState.scrapbookEntries.isNotEmpty()) {
+                                    DetailToolPill(
+                                        icon = GrimorioIcons.ContentCut,
+                                        label = "Scrapbook (${uiState.scrapbookEntries.size})",
+                                        onClick = onOpenScrapbook,
+                                    )
+                                }
+                                DetailToolPill(
+                                    icon = GrimorioIcons.Edit,
+                                    label = "Metadati",
+                                    onClick = { showMetadataEditor = true },
+                                )
+                                DetailToolPill(
+                                    icon = GrimorioIcons.DeleteOutline,
+                                    label = "Azzera cronologia",
+                                    onClick = { showClearHistoryDialog = true },
                                 )
                             }
                         }
                     }
 
-                    // Bookmarks Section
+                    // 6. Segnalibri salvati
                     if (uiState.bookmarks.isNotEmpty()) {
                         BookmarksSection(
                             bookmarks = uiState.bookmarks,
+                            cardBorder = cardBorder,
                             onBookmarkClick = { pageIndex -> onOpenReader(pageIndex) },
                             onDeleteBookmark = onDeleteBookmark,
                         )
                     }
 
-                    // File Technical Card (Non-destructive transparency)
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = "Dettagli file locale",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = "File: ${item.fileName}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = "Cartella: ${item.folderPath.ifBlank { "/" }}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = "Dimensione: ${formatBytes(item.fileSize)}" +
-                                    if (item.isUserEdited) " • Metadati personalizzati" else "",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
 
                 if (showClearHistoryDialog) {
@@ -667,30 +617,106 @@ fun DetailsScreen(
 }
 
 @Composable
+private fun MiniInfoCard(
+    label: String,
+    value: String,
+    border: BorderStroke?,
+    modifier: Modifier = Modifier,
+    highlightValue: Boolean = false,
+) {
+    Card(
+        shape = GrimorioShapes.MiniInfoCard,
+        border = border,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.merge(GrimorioTypeTokens.MiniCardLabel),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (highlightValue) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailToolPill(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
 private fun BookmarksSection(
     bookmarks: List<Bookmark>,
+    cardBorder: BorderStroke?,
     onBookmarkClick: (Int) -> Unit,
     onDeleteBookmark: (Long) -> Unit,
 ) {
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = GrimorioShapes.ListCard,
+        border = cardBorder,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(vertical = 8.dp)) {
-            Text(
-                text = "Segnalibri (${bookmarks.size})",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        Column(modifier = Modifier.padding(vertical = 10.dp)) {
+            GrimorioOverlineLabel(
+                text = "SEGNALIBRI (${bookmarks.size})",
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
             )
             bookmarks.forEach { bookmark ->
                 ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     leadingContent = {
                         Icon(
-                            imageVector = GrimorioIcons.BookmarkOutline,
+                            imageVector = GrimorioIcons.BookmarkFilled,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                         )
@@ -698,7 +724,7 @@ private fun BookmarksSection(
                     headlineContent = {
                         Text(
                             text = "Pagina ${bookmark.pageIndex + 1}",
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                         )
                     },
                     supportingContent = bookmark.note?.takeIf { it.isNotBlank() }?.let { note ->
@@ -752,7 +778,11 @@ private fun MetadataEditorBottomSheet(
         onResult = { uri -> if (uri != null) pickedCoverUri = uri },
     )
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -773,7 +803,6 @@ private fun MetadataEditorBottomSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            // Custom Cover Picker Row
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -782,7 +811,7 @@ private fun MetadataEditorBottomSheet(
                     modifier = Modifier
                         .size(width = 64.dp, height = 92.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                        .background(MaterialTheme.colorScheme.surfaceContainer),
                     contentAlignment = Alignment.Center,
                 ) {
                     val previewModel: Any? = pickedCoverUri ?: item.coverCachePath?.let(::File)
@@ -825,6 +854,7 @@ private fun MetadataEditorBottomSheet(
                 onValueChange = { title = it },
                 label = { Text("Titolo") },
                 singleLine = true,
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -833,6 +863,7 @@ private fun MetadataEditorBottomSheet(
                 onValueChange = { author = it },
                 label = { Text("Autore / Scrittore") },
                 singleLine = true,
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -845,6 +876,7 @@ private fun MetadataEditorBottomSheet(
                     onValueChange = { seriesName = it },
                     label = { Text("Serie") },
                     singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.weight(1.7f),
                 )
                 OutlinedTextField(
@@ -852,6 +884,7 @@ private fun MetadataEditorBottomSheet(
                     onValueChange = { volumeText = it },
                     label = { Text("Volume") },
                     singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.weight(1f),
                 )
