@@ -9,28 +9,34 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import com.github.junrar.Archive
+import com.github.junrar.rarfile.FileHeader
 import com.grimorio.core.metadata.EpubOpfParser
 import com.grimorio.core.model.BookFormat
 import com.grimorio.core.model.util.NaturalSortComparator
 import com.grimorio.core.model.util.asNonClosingChannel
 import com.grimorio.core.model.util.isArchiveImageEntry
+import com.grimorio.core.storage.saf.PfdSeekableByteChannel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipFile
+import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.nio.channels.SeekableByteChannel
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+data class CoverAndPagesResult(
+    val coverCachePath: String?,
+    val detectedPageCount: Int?,
+)
+
 /**
  * Manages compressed WebP cover thumbnails stored in private app storage (`filesDir/covers`).
- *
- * - Extracts covers from CBZ/ZIP via random-access [SeekableByteChannel] + Natural Sort (zero archive copy).
- * - Extracts covers from PDF via native [PdfRenderer] on page 0.
- * - Saves non-destructive custom user covers (from gallery picker or Reader current page).
+ * Uses GC-safe [PfdSeekableByteChannel] (`Os.pread`) and also reports total page count during scan.
  */
 class CoverCacheManager(
     private val context: Context,
@@ -70,37 +76,79 @@ class CoverCacheManager(
         format: BookFormat,
         fallbackCoverPath: String? = null,
         preferExternalCoverPath: String? = null,
-    ): String? {
-        if (!preferExternalCoverPath.isNullOrBlank() && isCoverCached(preferExternalCoverPath)) {
-            return preferExternalCoverPath
-        }
+    ): String? = extractCoverAndPageCount(
+        pfd = pfd,
+        partialHash = partialHash,
+        format = format,
+        fallbackCoverPath = fallbackCoverPath,
+        preferExternalCoverPath = preferExternalCoverPath,
+    ).coverCachePath
 
+    fun extractCoverAndPageCount(
+        pfd: ParcelFileDescriptor,
+        partialHash: String,
+        format: BookFormat,
+        fallbackCoverPath: String? = null,
+        preferExternalCoverPath: String? = null,
+    ): CoverAndPagesResult {
         val targetFile = File(coversDir, "auto_$partialHash.webp")
-        if (targetFile.exists() && targetFile.length() > 0L) {
-            return targetFile.absolutePath
+        val alreadyCachedCover = when {
+            !preferExternalCoverPath.isNullOrBlank() && isCoverCached(preferExternalCoverPath) -> preferExternalCoverPath
+            targetFile.exists() && targetFile.length() > 0L -> targetFile.absolutePath
+            else -> null
         }
 
-        val bitmap: Bitmap? = when (format) {
-            BookFormat.CBZ, BookFormat.ZIP -> decodeFirstArchiveImage(pfd)
-            BookFormat.PDF -> renderPdfFirstPage(pfd)
-            BookFormat.EPUB -> decodeEpubCover(pfd)
+        if (alreadyCachedCover != null) {
+            val countOnly = runCatching { inspectPageCountQuickly(pfd, format) }.getOrNull()
+            return CoverAndPagesResult(
+                coverCachePath = alreadyCachedCover,
+                detectedPageCount = countOnly,
+            )
         }
+
+        val decodedPair: Pair<Bitmap?, Int?> = runCatching {
+            when (format) {
+                BookFormat.CBZ, BookFormat.ZIP -> decodeFirstArchiveImage(pfd)
+                BookFormat.CBR -> decodeFirstCbrImage(pfd)
+                BookFormat.PDF -> renderPdfFirstPage(pfd)
+                BookFormat.EPUB -> decodeEpubCover(pfd) to null
+            }
+        }.getOrDefault(null to null)
+
+        val bitmap = decodedPair.first
+        val pageCount = decodedPair.second
 
         if (bitmap == null) {
-            return fallbackCoverPath?.takeIf { isCoverCached(it) }
+            return CoverAndPagesResult(
+                coverCachePath = fallbackCoverPath?.takeIf { isCoverCached(it) },
+                detectedPageCount = pageCount,
+            )
         }
-        return try {
+
+        val writtenPath = try {
             writeWebp(bitmap, targetFile)
             targetFile.absolutePath
         } finally {
             bitmap.recycle()
         }
+        return CoverAndPagesResult(
+            coverCachePath = writtenPath,
+            detectedPageCount = pageCount,
+        )
     }
 
-    /**
-     * Saves a custom cover picked by the user from Android Photo Picker / SAF without touching
-     * the original book file. Uses a timestamped filename so Coil immediately refreshes UI caches.
-     */
+    fun inspectPageCountQuickly(pfd: ParcelFileDescriptor, format: BookFormat): Int? = when (format) {
+        BookFormat.CBZ, BookFormat.ZIP -> countZipImageEntries(pfd)
+        BookFormat.PDF -> ParcelFileDescriptor.dup(pfd.fileDescriptor).use { dup ->
+            PdfRenderer(dup).use { it.pageCount.takeIf { c -> c > 0 } }
+        }
+        BookFormat.CBR -> {
+            val channel = PfdSeekableByteChannel(pfd, closePfdOnClose = false)
+            if (isZipMagic(channel)) countZipImageEntries(pfd) else countRarImageEntries(pfd)
+        }
+        BookFormat.EPUB -> null
+    }
+
     suspend fun saveCustomCoverFromUri(
         itemId: Long,
         sourceUri: Uri,
@@ -116,10 +164,6 @@ class CoverCacheManager(
         }
     }
 
-    /**
-     * Saves a rendered Reader page [Bitmap] as the item's custom cover
-     * ("Imposta questa pagina come copertina").
-     */
     suspend fun saveCustomCoverFromBitmap(
         itemId: Long,
         pageBitmap: Bitmap,
@@ -151,7 +195,6 @@ class CoverCacheManager(
         val targetFile = File(coversDir, "custom_${itemId}_${System.currentTimeMillis()}.webp")
         writeWebp(bitmap, targetFile)
 
-        // Clean up previous custom cover file if replaced
         if (!previousCoverPath.isNullOrBlank() && previousCoverPath != targetFile.absolutePath) {
             val prev = File(previousCoverPath)
             if (prev.parentFile == coversDir && prev.name.startsWith("custom_${itemId}_")) {
@@ -162,25 +205,40 @@ class CoverCacheManager(
     }
 
     private fun decodeEpubCover(pfd: ParcelFileDescriptor): Bitmap? {
-        val rawChannel = FileInputStream(pfd.fileDescriptor).channel
-        rawChannel.position(0L)
+        val rawChannel = PfdSeekableByteChannel(pfd, closePfdOnClose = false)
         val coverBytes = epubOpfParser.extractCoverBytes(rawChannel) ?: return null
         return decodeDownsampledBitmap(coverBytes)
     }
 
     private fun folderCoverTargetFile(folderPath: String): File {
         val normalized = folderPath.trim('/').lowercase()
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val digest = MessageDigest.getInstance("SHA-256")
             .digest(normalized.toByteArray(Charsets.UTF_8))
             .take(12)
             .joinToString("") { "%02x".format(it) }
         return File(coversDir, "folder_$digest.webp")
     }
 
-    private fun decodeFirstArchiveImage(pfd: ParcelFileDescriptor): Bitmap? {
-        val rawChannel = FileInputStream(pfd.fileDescriptor).channel
-        rawChannel.position(0L)
+    private fun countZipImageEntries(pfd: ParcelFileDescriptor): Int? {
+        val rawChannel = PfdSeekableByteChannel(pfd, closePfdOnClose = false)
+        ZipFile.Builder()
+            .setSeekableByteChannel(rawChannel.asNonClosingChannel())
+            .setUseUnicodeExtraFields(true)
+            .setIgnoreLocalFileHeader(true)
+            .get()
+            .use { zipFile ->
+                var count = 0
+                val entries = zipFile.entries
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    if (!entry.isDirectory && isArchiveImageEntry(entry.name)) count++
+                }
+                return count.takeIf { it > 0 }
+            }
+    }
 
+    private fun decodeFirstArchiveImage(pfd: ParcelFileDescriptor): Pair<Bitmap?, Int?> {
+        val rawChannel = PfdSeekableByteChannel(pfd, closePfdOnClose = false)
         ZipFile.Builder()
             .setSeekableByteChannel(rawChannel.asNonClosingChannel())
             .setUseUnicodeExtraFields(true)
@@ -195,7 +253,7 @@ class CoverCacheManager(
                         imageEntries.add(entry)
                     }
                 }
-                if (imageEntries.isEmpty()) return null
+                if (imageEntries.isEmpty()) return null to null
 
                 imageEntries.sortWith { a, b ->
                     NaturalSortComparator.compare(a.name, b.name)
@@ -203,14 +261,60 @@ class CoverCacheManager(
 
                 val firstEntry = imageEntries.first()
                 val bytes = zipFile.getInputStream(firstEntry).use { it.readBytes() }
-                return decodeDownsampledBitmap(bytes)
+                return decodeDownsampledBitmap(bytes) to imageEntries.size
             }
     }
 
-    private fun renderPdfFirstPage(pfd: ParcelFileDescriptor): Bitmap? {
+    private fun decodeFirstCbrImage(pfd: ParcelFileDescriptor): Pair<Bitmap?, Int?> {
+        val rawChannel = PfdSeekableByteChannel(pfd, closePfdOnClose = false)
+        if (isZipMagic(rawChannel)) {
+            return decodeFirstArchiveImage(pfd)
+        }
+        return ParcelFileDescriptor.dup(pfd.fileDescriptor).use { dupPfd ->
+            ParcelFileDescriptor.AutoCloseInputStream(dupPfd).use { inputStream ->
+                Archive(inputStream).use { archive ->
+                    val headers = archive.fileHeaders
+                        .filter { !it.isDirectory && isArchiveImageEntry(it.fileName.replace('\\', '/')) }
+                        .sortedWith { a, b ->
+                            NaturalSortComparator.compare(
+                                a.fileName.replace('\\', '/'),
+                                b.fileName.replace('\\', '/'),
+                            )
+                        }
+                    if (headers.isEmpty()) return@use null to null
+                    val firstHeader: FileHeader = headers.first()
+                    val baos = ByteArrayOutputStream()
+                    archive.extractFile(firstHeader, baos)
+                    decodeDownsampledBitmap(baos.toByteArray()) to headers.size
+                }
+            }
+        }
+    }
+
+    private fun countRarImageEntries(pfd: ParcelFileDescriptor): Int? = runCatching {
+        ParcelFileDescriptor.dup(pfd.fileDescriptor).use { dupPfd ->
+            ParcelFileDescriptor.AutoCloseInputStream(dupPfd).use { inputStream ->
+                Archive(inputStream).use { archive ->
+                    archive.fileHeaders
+                        .count { !it.isDirectory && isArchiveImageEntry(it.fileName.replace('\\', '/')) }
+                        .takeIf { it > 0 }
+                }
+            }
+        }
+    }.getOrNull()
+
+    private fun isZipMagic(channel: PfdSeekableByteChannel): Boolean {
+        val buf = ByteBuffer.allocate(4)
+        channel.position(0L)
+        if (channel.read(buf) < 4) return false
+        return buf.get(0) == 0x50.toByte() && buf.get(1) == 0x4B.toByte()
+    }
+
+    private fun renderPdfFirstPage(pfd: ParcelFileDescriptor): Pair<Bitmap?, Int?> {
         return ParcelFileDescriptor.dup(pfd.fileDescriptor).use { dupPfd ->
             PdfRenderer(dupPfd).use { renderer ->
-                if (renderer.pageCount <= 0) return null
+                val count = renderer.pageCount
+                if (count <= 0) return null to null
                 renderer.openPage(0).use { page ->
                     val srcW = page.width.coerceAtLeast(1)
                     val srcH = page.height.coerceAtLeast(1)
@@ -225,7 +329,7 @@ class CoverCacheManager(
                     val bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
                     Canvas(bitmap).drawColor(Color.WHITE)
                     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    bitmap
+                    bitmap to count
                 }
             }
         }

@@ -4,10 +4,11 @@ enum class BookFormat(val extensions: Set<String>) {
     CBZ(setOf("cbz")),
     ZIP(setOf("zip")),
     PDF(setOf("pdf")),
-    EPUB(setOf("epub"));
+    EPUB(setOf("epub")),
+    CBR(setOf("cbr"));
 
     val isComicArchive: Boolean
-        get() = this == CBZ || this == ZIP
+        get() = this == CBZ || this == ZIP || this == CBR
 
     val isEbook: Boolean
         get() = this == EPUB
@@ -19,7 +20,8 @@ enum class BookFormat(val extensions: Set<String>) {
         }
 
         fun fromFileName(fileName: String): BookFormat? {
-            val ext = fileName.substringAfterLast('.', missingDelimiterValue = "")
+            val trimmed = fileName.trim()
+            val ext = trimmed.substringAfterLast('.', missingDelimiterValue = "")
             return if (ext.isEmpty()) null else fromExtension(ext)
         }
     }

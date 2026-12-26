@@ -3,10 +3,11 @@ package com.grimorio.core.metadata
 import android.os.ParcelFileDescriptor
 import com.grimorio.core.model.BookFormat
 import com.grimorio.core.model.ParsedMetadata
-import java.io.FileInputStream
+import com.grimorio.core.storage.saf.PfdSeekableByteChannel
+import java.nio.ByteBuffer
 
 /**
- * Unified facade that combines archive/document embedded metadata (`ComicInfo.xml` or PDF `/Info`)
+ * Unified facade that combines archive/document embedded metadata (`ComicInfo.xml`, `.opf`, PDF `/Info`)
  * with [SmartFilenameParser] fallbacks and folder-context category detection.
  */
 class MetadataExtractor(
@@ -28,22 +29,31 @@ class MetadataExtractor(
             format = format,
         )
 
-        val embedded: ParsedMetadata? = when (format) {
-            BookFormat.CBZ, BookFormat.ZIP -> {
-                val channel = FileInputStream(pfd.fileDescriptor).channel
-                comicInfoXmlParser.parseFromChannel(channel)
-            }
-            BookFormat.PDF -> {
-                // Dup the descriptor because PdfRenderer closes the ParcelFileDescriptor passed to it!
-                ParcelFileDescriptor.dup(pfd.fileDescriptor).use { dupPfd ->
-                    pdfMetadataExtractor.extract(dupPfd)
+        val embedded: ParsedMetadata? = runCatching {
+            when (format) {
+                BookFormat.CBZ, BookFormat.ZIP -> {
+                    val channel = PfdSeekableByteChannel(pfd, closePfdOnClose = false)
+                    comicInfoXmlParser.parseFromChannel(channel)
+                }
+                BookFormat.CBR -> {
+                    val channel = PfdSeekableByteChannel(pfd, closePfdOnClose = false)
+                    if (hasZipSignature(channel)) {
+                        comicInfoXmlParser.parseFromChannel(channel)
+                    } else {
+                        null
+                    }
+                }
+                BookFormat.PDF -> {
+                    ParcelFileDescriptor.dup(pfd.fileDescriptor).use { dupPfd ->
+                        pdfMetadataExtractor.extract(dupPfd)
+                    }
+                }
+                BookFormat.EPUB -> {
+                    val channel = PfdSeekableByteChannel(pfd, closePfdOnClose = false)
+                    epubOpfParser.parseFromChannel(channel)
                 }
             }
-            BookFormat.EPUB -> {
-                val channel = FileInputStream(pfd.fileDescriptor).channel
-                epubOpfParser.parseFromChannel(channel)
-            }
-        }
+        }.getOrNull()
 
         return ParsedMetadata(
             title = embedded?.title?.takeIf { it.isNotBlank() } ?: filenameFallback.title,
@@ -55,5 +65,12 @@ class MetadataExtractor(
                 ?: smartFilenameParser.inferCategory(fileName, folderPath, format),
             pageCount = embedded?.pageCount,
         )
+    }
+
+    private fun hasZipSignature(channel: PfdSeekableByteChannel): Boolean {
+        val buf = ByteBuffer.allocate(4)
+        channel.position(0L)
+        if (channel.read(buf) < 4) return false
+        return buf.get(0) == 0x50.toByte() && buf.get(1) == 0x4B.toByte()
     }
 }

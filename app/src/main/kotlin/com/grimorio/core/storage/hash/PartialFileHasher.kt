@@ -1,25 +1,22 @@
 package com.grimorio.core.storage.hash
 
 import android.os.ParcelFileDescriptor
-import java.io.FileInputStream
+import com.grimorio.core.storage.saf.PfdSeekableByteChannel
 import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
+import java.nio.channels.SeekableByteChannel
 import java.security.MessageDigest
 
 /**
  * Computes a deterministic Partial File Hash (`SHA-256` over `first 64KB + last 64KB + fileSize`)
- * via random-access [FileChannel] positioning without copying or reading the full file.
- *
- * Used to recognize moved or renamed files in O(1) I/O regardless of whether the file is 5MB or 2GB.
+ * via GC-safe [PfdSeekableByteChannel] (`Os.pread`) without copying or reading the full file.
  */
-class PartialFileHasher() {
+class PartialFileHasher {
 
     fun compute(pfd: ParcelFileDescriptor, fallbackSize: Long = 0L): String {
-        val channel = FileInputStream(pfd.fileDescriptor).channel
+        val channel = PfdSeekableByteChannel(pfd, closePfdOnClose = false)
         val fileSize = channel.size().takeIf { it > 0L } ?: fallbackSize.coerceAtLeast(0L)
         val digest = MessageDigest.getInstance("SHA-256")
 
-        // Include exact 64-bit fileSize in the hash state
         val sizeBytes = ByteBuffer.allocate(Long.SIZE_BYTES).putLong(fileSize).array()
         digest.update(sizeBytes)
 
@@ -38,7 +35,7 @@ class PartialFileHasher() {
     }
 
     private fun updateDigestFromChannel(
-        channel: FileChannel,
+        channel: SeekableByteChannel,
         digest: MessageDigest,
         offset: Long,
         length: Int,

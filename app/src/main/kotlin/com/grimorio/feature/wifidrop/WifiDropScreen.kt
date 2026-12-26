@@ -185,11 +185,6 @@ fun WifiDropRoute(
     }
     val uiState by vm.uiState.collectAsStateWithLifecycle()
 
-    val folderWriteLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree(),
-        onResult = vm::onReauthorizeFolderWrite,
-    )
-
     // Strictly bind HTTP server lifecycle to ON_START .. ON_STOP + keep screen awake while active
     DisposableEffect(lifecycleOwner) {
         val prevKeepOn = view.keepScreenOn
@@ -213,7 +208,6 @@ fun WifiDropRoute(
         uiState = uiState,
         onNavigateBack = onNavigateBack,
         onRetryStart = vm::startServerOnForeground,
-        onAuthorizeFolderWrite = { folderWriteLauncher.launch(null) },
     )
 }
 
@@ -223,7 +217,6 @@ fun WifiDropScreen(
     uiState: WifiDropUiState,
     onNavigateBack: () -> Unit,
     onRetryStart: () -> Unit,
-    onAuthorizeFolderWrite: () -> Unit,
 ) {
     val highContrast = LocalUserPreferences.current.highContrast
     val border = if (highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null
@@ -304,16 +297,10 @@ fun WifiDropScreen(
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                             )
                             Text(
-                                text = "Per salvare i nuovi volumi ricevuti via Wi-Fi direttamente nella tua cartella libreria (senza mai modificare i file esistenti), riconferma la cartella SAF.",
+                                text = "Per salvare i nuovi volumi ricevuti via Wi-Fi direttamente nella cartella libreria, riconferma la Cartella Libreria da Impostazioni → Cartella Libreria.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                             )
-                            Button(
-                                onClick = onAuthorizeFolderWrite,
-                                shape = CircleShape,
-                            ) {
-                                Text("Autorizza cartella libreria", fontWeight = FontWeight.Bold)
-                            }
                         }
                     }
                 }

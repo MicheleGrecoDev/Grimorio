@@ -17,8 +17,8 @@ android {
         applicationId = "com.grimorio.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 3
-        versionName = "1.0.0"
+        versionCode = 4
+        versionName = "1.0.1"
     }
 
     signingConfigs {
@@ -134,9 +134,10 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.androidx.palette.ktx)
 
-    // Biometric (Scaffale Protetto)
+    // Biometric (Scaffale Protetto) & Archive Engines (CBZ/ZIP/EPUB/CBR)
     implementation(libs.androidx.biometric)
     implementation(libs.apache.commons.compress)
+    implementation(libs.junrar)
 
     testImplementation(libs.junit4)
 }

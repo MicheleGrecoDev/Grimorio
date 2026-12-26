@@ -68,6 +68,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -125,11 +126,6 @@ fun LibraryRoute(
     }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    val folderPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree(),
-        onResult = viewModel::onChangeLibraryFolder,
-    )
-
     BackHandler(enabled = uiState.selectedFolderPath != null) {
         viewModel.closeSelectedFolder()
     }
@@ -148,7 +144,6 @@ fun LibraryRoute(
         onToggleSearch = viewModel::toggleSearch,
         onSearchQueryChange = viewModel::updateSearchQuery,
         onRescanClick = viewModel::triggerManualRescan,
-        onPickAnotherFolderClick = { folderPickerLauncher.launch(null) },
         onOpenSettings = onOpenSettings,
         onOpenHistory = onOpenHistory,
         onTitleLongPress = onOpenProtectedShelf,
@@ -186,7 +181,6 @@ fun LibraryScreen(
     onToggleSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onRescanClick: () -> Unit,
-    onPickAnotherFolderClick: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenHistory: () -> Unit,
     onTitleLongPress: () -> Unit = {},
@@ -258,12 +252,6 @@ fun LibraryScreen(
                             Icon(
                                 imageVector = GrimorioIcons.Settings,
                                 contentDescription = "Impostazioni",
-                            )
-                        }
-                        IconButton(onClick = onPickAnotherFolderClick) {
-                            Icon(
-                                imageVector = GrimorioIcons.FolderOpen,
-                                contentDescription = "Cambia cartella libreria",
                             )
                         }
                     },
@@ -353,7 +341,9 @@ fun LibraryScreen(
             }
         },
     ) { innerPadding ->
-        Box(
+        PullToRefreshBox(
+            isRefreshing = uiState.syncStatus.isScanning,
+            onRefresh = onRescanClick,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),

@@ -4,9 +4,11 @@ import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.grimorio.core.model.util.SafPathFormatter
 import com.grimorio.core.preferences.UserPreferences
 import com.grimorio.core.preferences.UserPreferencesRepository
 import com.grimorio.core.storage.backup.LocalBackupManager
+import com.grimorio.core.storage.preferences.LibraryPreferencesRepository
 import com.grimorio.core.storage.sync.LibrarySyncScheduler
 import com.grimorio.core.updater.ApkInstallAction
 import com.grimorio.core.updater.AvailableUpdateInfo
@@ -15,8 +17,11 @@ import com.grimorio.core.updater.GitHubUpdaterRepository
 import com.grimorio.core.updater.UpdateCheckResult
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
@@ -39,12 +44,47 @@ data class UpdaterUiState(
 
 class SettingsViewModel(
     private val repository: UserPreferencesRepository,
+    private val libraryPreferencesRepository: LibraryPreferencesRepository,
     private val updaterRepository: GitHubUpdaterRepository,
     private val localBackupManager: LocalBackupManager,
     private val syncScheduler: LibrarySyncScheduler,
 ) : ViewModel() {
 
     val preferences: StateFlow<UserPreferences> = repository.preferences
+
+    val readableRootFolderPath: StateFlow<String> = libraryPreferencesRepository.rootFolderUriFlow
+        .map { uriStr -> SafPathFormatter.toReadableTreePath(uriStr) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = "Caricamento…",
+        )
+
+    fun onRootLibraryFolderChanged(newTreeUri: Uri?) {
+        if (newTreeUri == null) return
+        viewModelScope.launch {
+            runCatching {
+                libraryPreferencesRepository.persistRootFolderUri(newTreeUri)
+                syncScheduler.enqueueImmediateSync(
+                    treeUri = newTreeUri,
+                    replaceExisting = true,
+                    clearOutsideNewRoot = true,
+                )
+            }.onSuccess {
+                _updaterState.update {
+                    it.copy(
+                        snackbarMessage = "Cartella libreria aggiornata: ${SafPathFormatter.toReadableTreePath(newTreeUri.toString())}",
+                    )
+                }
+            }.onFailure { err ->
+                _updaterState.update {
+                    it.copy(
+                        snackbarMessage = err.localizedMessage ?: "Impossibile accedere alla nuova cartella selezionata",
+                    )
+                }
+            }
+        }
+    }
 
     private val _updaterState = MutableStateFlow(UpdaterUiState())
     val updaterState: StateFlow<UpdaterUiState> = _updaterState.asStateFlow()

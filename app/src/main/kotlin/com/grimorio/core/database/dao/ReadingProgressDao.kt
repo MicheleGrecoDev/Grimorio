@@ -45,7 +45,22 @@ interface ReadingProgressDao {
 
     @Transaction
     suspend fun markUnread(itemId: Long) {
-        clearProgress(itemId)
+        val existing = getProgress(itemId)
+        if (existing != null && existing.totalPages > 0) {
+            upsertProgress(
+                ReadingProgressEntity(
+                    itemId = itemId,
+                    currentPage = 0,
+                    totalPages = existing.totalPages,
+                    locatorJson = null,
+                    progressPercent = 0f,
+                    lastReadTimestamp = 0L,
+                    status = ReadingStatus.UNREAD,
+                ),
+            )
+        } else {
+            clearProgress(itemId)
+        }
     }
 
     @Query("UPDATE reading_progress SET status = 'READING' WHERE item_id = :itemId")

@@ -28,6 +28,7 @@ import com.grimorio.core.storage.scrapbook.ScrapbookStorageManager
 import com.grimorio.engine.api.NormalizedRect
 import com.grimorio.engine.api.ReaderEngine
 import com.grimorio.engine.api.ReaderEngineFactory
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -94,6 +95,7 @@ class ReaderViewModel(
     private val pageSaveSignal = MutableStateFlow<Pair<Int, Int>?>(null)
 
     private var activeItemId: Long? = null
+    private var lastInitialPageOverride: Int? = null
     private var activeEngine: ReaderEngine? = null
     private var observersJob: Job? = null
 
@@ -116,9 +118,16 @@ class ReaderViewModel(
         }
     }
 
-    fun openDocument(itemId: Long, initialPageOverride: Int?) {
-        if (activeItemId == itemId && activeEngine != null) return
+    fun retryOpenDocument() {
+        val id = activeItemId ?: return
+        activeEngine = null
+        openDocument(itemId = id, initialPageOverride = lastInitialPageOverride, forceReload = true)
+    }
+
+    fun openDocument(itemId: Long, initialPageOverride: Int?, forceReload: Boolean = false) {
+        if (!forceReload && activeItemId == itemId && activeEngine != null) return
         activeItemId = itemId
+        lastInitialPageOverride = initialPageOverride
 
         observersJob?.cancel()
         viewModelScope.launch {
@@ -130,32 +139,48 @@ class ReaderViewModel(
             val domainItem = relation?.toDomain()
             if (domainItem == null) {
                 _uiState.update {
-                    it.copy(isLoading = false, errorMessage = "Volume non trovato nel database")
+                    it.copy(isLoading = false, errorMessage = "Volume non trovato nel database locale.")
                 }
                 return@launch
             }
 
-            // Close any previously open engine before opening the new document
             withContext(Dispatchers.IO) {
                 activeEngine?.close()
                 activeEngine = null
             }
 
+            val parsedUri = runCatching { Uri.parse(domainItem.uri) }.getOrNull()
+            if (parsedUri == null || domainItem.uri.isBlank()) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        item = domainItem,
+                        errorMessage = "URI del file non valido nel database.",
+                    )
+                }
+                return@launch
+            }
+
             val engineResult = runCatching {
                 val created = engineFactory.createForFormat(domainItem.format)
-                created.open(Uri.parse(domainItem.uri))
+                created.open(parsedUri)
                 created
             }
 
             engineResult.onFailure { error ->
-                withContext(Dispatchers.IO) {
-                    libraryDao.markItemError(domainItem.id, hasError = true)
+                val userFriendlyError = when (error) {
+                    is SecurityException ->
+                        "Permesso SAF mancante o revocato per questo file. Vai in Impostazioni → Cartella Libreria e riconferma la cartella."
+                    is IOException ->
+                        error.localizedMessage ?: "Errore I/O durante l'apertura del file tramite SAF."
+                    else ->
+                        error.localizedMessage ?: "Impossibile aprire il documento (${error.javaClass.simpleName})."
                 }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         item = domainItem,
-                        errorMessage = error.localizedMessage ?: "Impossibile aprire il documento",
+                        errorMessage = userFriendlyError,
                     )
                 }
                 return@launch
@@ -163,8 +188,17 @@ class ReaderViewModel(
 
             val openedEngine = engineResult.getOrThrow()
             activeEngine = openedEngine
+            if (domainItem.hasError) {
+                withContext(Dispatchers.IO) {
+                    libraryDao.markItemError(domainItem.id, hasError = false)
+                }
+            }
             val totalPages = openedEngine.getPageCount().coerceAtLeast(1)
-            val savedPage = domainItem.progress?.currentPage ?: 0
+            val savedPage = if (domainItem.readingStatus == com.grimorio.core.model.ReadingStatus.UNREAD) {
+                0
+            } else {
+                domainItem.progress?.currentPage ?: 0
+            }
             val startPage = (initialPageOverride ?: savedPage).coerceIn(0, totalPages - 1)
 
             _uiState.update {

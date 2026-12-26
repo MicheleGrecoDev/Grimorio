@@ -400,6 +400,7 @@ class WifiDropServer(
 
     private fun mimeTypeForFormat(format: BookFormat): String = when (format) {
         BookFormat.CBZ -> "application/vnd.comicbook+zip"
+        BookFormat.CBR -> "application/vnd.comicbook-rar"
         BookFormat.ZIP -> "application/zip"
         BookFormat.PDF -> "application/pdf"
         BookFormat.EPUB -> "application/epub+zip"

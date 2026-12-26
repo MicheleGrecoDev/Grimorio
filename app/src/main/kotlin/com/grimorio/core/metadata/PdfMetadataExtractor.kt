@@ -3,28 +3,23 @@ package com.grimorio.core.metadata
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import com.grimorio.core.model.ParsedMetadata
-import java.io.FileInputStream
+import com.grimorio.core.storage.saf.PfdSeekableByteChannel
 import java.nio.ByteBuffer
+import java.nio.channels.SeekableByteChannel
 import java.nio.charset.StandardCharsets
 
 /**
  * Native zero-dependency PDF metadata & integrity extractor.
- * Uses [PdfRenderer] on a read-only [ParcelFileDescriptor] to validate readability & page count,
- * and scans head/tail 64KB buffers via [java.nio.channels.FileChannel] for `/Title` and `/Author`
- * dictionary or XMP tags without loading the entire PDF into memory.
+ * Reads head/tail 64KB buffers via [PfdSeekableByteChannel] BEFORE [PdfRenderer] closes [pfd].
  */
-class PdfMetadataExtractor() {
+class PdfMetadataExtractor {
 
     fun extract(pfd: ParcelFileDescriptor): ParsedMetadata {
-        val pageCount = PdfRenderer(pfd).use { renderer ->
-            renderer.pageCount
-        }
-
         var rawTitle: String? = null
         var rawAuthor: String? = null
 
         runCatching {
-            val channel = FileInputStream(pfd.fileDescriptor).channel
+            val channel = PfdSeekableByteChannel(pfd, closePfdOnClose = false)
             val size = channel.size()
             if (size > 0L) {
                 val windowSize = minOf(SCAN_WINDOW_BYTES.toLong(), size).toInt()
@@ -38,6 +33,10 @@ class PdfMetadataExtractor() {
                 rawTitle = extractPdfField(combined, "Title")
                 rawAuthor = extractPdfField(combined, "Author")
             }
+        }
+
+        val pageCount = PdfRenderer(pfd).use { renderer ->
+            renderer.pageCount
         }
 
         val cleanTitle = rawTitle
@@ -59,7 +58,7 @@ class PdfMetadataExtractor() {
     }
 
     private fun readAsciiWindow(
-        channel: java.nio.channels.FileChannel,
+        channel: SeekableByteChannel,
         offset: Long,
         length: Int,
     ): String {

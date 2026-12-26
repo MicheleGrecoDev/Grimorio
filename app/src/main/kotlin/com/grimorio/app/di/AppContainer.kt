@@ -108,7 +108,30 @@ class AppContainer(context: Context) {
     val partialFileHasher by lazy { PartialFileHasher() }
     val coverCacheManager by lazy { CoverCacheManager(appContext, epubOpfParser) }
     val scrapbookStorageManager by lazy { ScrapbookStorageManager(appContext) }
-    val syncScheduler by lazy { LibrarySyncScheduler(appContext) }
+
+    val differentialLibraryScanner: DifferentialLibraryScanner by lazy {
+        DifferentialLibraryScanner(
+            context = appContext,
+            safFastScanner = safFastScanner,
+            partialFileHasher = partialFileHasher,
+            metadataExtractor = metadataExtractor,
+            smartFilenameParser = smartFilenameParser,
+            coverCacheManager = coverCacheManager,
+            libraryDao = libraryDao,
+            readingProgressDao = readingProgressDao,
+            preferencesRepository = preferencesRepository,
+        )
+    }
+
+    val syncScheduler: LibrarySyncScheduler by lazy {
+        LibrarySyncScheduler(
+            applicationScope = applicationScope,
+            preferencesRepository = preferencesRepository,
+            libraryDao = libraryDao,
+            scannerProvider = { differentialLibraryScanner },
+        )
+    }
+
     val localBackupManager by lazy {
         LocalBackupManager(
             context = appContext,
@@ -119,22 +142,9 @@ class AppContainer(context: Context) {
         )
     }
 
-    val differentialLibraryScanner by lazy {
-        DifferentialLibraryScanner(
-            context = appContext,
-            safFastScanner = safFastScanner,
-            partialFileHasher = partialFileHasher,
-            metadataExtractor = metadataExtractor,
-            smartFilenameParser = smartFilenameParser,
-            coverCacheManager = coverCacheManager,
-            libraryDao = libraryDao,
-            preferencesRepository = preferencesRepository,
-        )
-    }
-
     val readerEngineFactory: ReaderEngineFactory by lazy {
         val comicProvider = object : ReaderEngineProvider {
-            override val supportedFormats = setOf(BookFormat.CBZ, BookFormat.ZIP)
+            override val supportedFormats = setOf(BookFormat.CBZ, BookFormat.ZIP, BookFormat.CBR)
             override fun create(): ReaderEngine = ComicReaderEngine(appContext)
         }
         val pdfProvider = object : ReaderEngineProvider {

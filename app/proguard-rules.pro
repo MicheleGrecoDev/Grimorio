@@ -24,8 +24,13 @@
     *** INSTANCE;
 }
 
-# Apache Commons Compress (optional compression codecs not bundled in Android)
+# Keep WorkManager Workers
+-keep class * extends androidx.work.ListenableWorker { *; }
+
+# Apache Commons Compress & Junrar (optional compression/logging codecs not bundled in Android)
 -dontwarn org.tukaani.xz.**
 -dontwarn com.github.luben.zstd.**
 -dontwarn org.brotli.dec.**
 -dontwarn org.apache.commons.codec.**
+-dontwarn org.slf4j.**
+-dontwarn com.github.junrar.**

@@ -44,6 +44,9 @@ interface ReadingHistoryDao {
     @Query("SELECT COUNT(*) FROM reading_history")
     fun observeSessionCount(): Flow<Int>
 
+    @Query("SELECT COALESCE(SUM(duration_millis), 0) FROM reading_history WHERE item_id = :itemId")
+    fun observeTotalDurationForItem(itemId: Long): Flow<Long>
+
     @Query("DELETE FROM reading_history WHERE item_id = :itemId")
     suspend fun clearHistoryForItem(itemId: Long)
 

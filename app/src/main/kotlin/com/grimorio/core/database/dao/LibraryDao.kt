@@ -188,6 +188,13 @@ interface LibraryDao {
     @Query("DELETE FROM library_items WHERE id IN (:ids)")
     suspend fun deleteByIdsBatch(ids: List<Long>)
 
+    /**
+     * Immediately removes records belonging to a previous root folder when the user switches
+     * `rootFolderUri` in Settings (while keeping pending backup placeholders if not yet linked).
+     */
+    @Query("DELETE FROM library_items WHERE uri NOT LIKE :newTreePrefix || '%' AND uri NOT LIKE 'grimorio-backup://%'")
+    suspend fun deleteItemsOutsideTree(newTreePrefix: String)
+
     @Transaction
     suspend fun deleteItemsSafely(ids: Collection<Long>) {
         if (ids.isEmpty()) return

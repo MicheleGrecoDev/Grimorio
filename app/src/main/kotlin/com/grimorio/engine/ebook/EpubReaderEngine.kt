@@ -19,6 +19,7 @@ import androidx.core.content.res.ResourcesCompat
 import com.grimorio.app.R
 import com.grimorio.core.metadata.EpubOpfParser
 import com.grimorio.core.model.util.asNonClosingChannel
+import com.grimorio.core.storage.saf.PfdSeekableByteChannel
 import com.grimorio.engine.api.NormalizedRect
 import com.grimorio.engine.api.PageDimensions
 import com.grimorio.engine.api.ReaderEngine
@@ -73,6 +74,7 @@ class EpubReaderEngine(
 
     private val engineMutex = Mutex()
     private var pfd: ParcelFileDescriptor? = null
+    private var pfdChannel: PfdSeekableByteChannel? = null
     private var zipFile: ZipFile? = null
     private var pages: List<VirtualEpubPage> = emptyList()
     private var bookTitle: String = ""
@@ -99,7 +101,7 @@ class EpubReaderEngine(
                 ?: throw IllegalStateException("Impossibile aprire il file EPUB in lettura: $uri")
 
             try {
-                val rawChannel = FileInputStream(descriptor.fileDescriptor).channel
+                val rawChannel = PfdSeekableByteChannel(descriptor, closePfdOnClose = false)
                 rawChannel.position(0L)
 
                 val openedZip = ZipFile.Builder()
@@ -123,6 +125,7 @@ class EpubReaderEngine(
                 }
 
                 pfd = descriptor
+                pfdChannel = rawChannel
                 zipFile = openedZip
                 pages = builtPages
             } catch (t: Throwable) {
@@ -632,6 +635,8 @@ class EpubReaderEngine(
         pages = emptyList()
         runCatching { zipFile?.close() }
         zipFile = null
+        runCatching { pfdChannel?.close() }
+        pfdChannel = null
         runCatching { pfd?.close() }
         pfd = null
     }

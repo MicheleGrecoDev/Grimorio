@@ -159,16 +159,6 @@ class LibraryViewModel(
         syncScheduler.enqueueImmediateSync(replaceExisting = true)
     }
 
-    fun onChangeLibraryFolder(newTreeUri: Uri?) {
-        if (newTreeUri == null) return
-        viewModelScope.launch {
-            runCatching {
-                preferencesRepository.persistLibraryTreeUri(newTreeUri)
-                syncScheduler.enqueueImmediateSync(treeUri = newTreeUri, replaceExisting = true)
-            }
-        }
-    }
-
     private fun sortItems(
         items: List<LibraryItem>,
         option: LibrarySortOption,

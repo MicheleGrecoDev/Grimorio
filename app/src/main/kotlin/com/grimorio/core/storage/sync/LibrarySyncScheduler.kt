@@ -1,15 +1,17 @@
 package com.grimorio.core.storage.sync
 
-import android.content.Context
 import android.net.Uri
-import androidx.work.ExistingWorkPolicy
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.OutOfQuotaPolicy
-import androidx.work.WorkInfo
-import androidx.work.WorkManager
-import androidx.work.workDataOf
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import com.grimorio.core.database.dao.LibraryDao
+import com.grimorio.core.storage.preferences.LibraryPreferencesRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 data class LibrarySyncStatus(
     val isScanning: Boolean = false,
@@ -18,51 +20,71 @@ data class LibrarySyncStatus(
     val currentFileName: String? = null,
 )
 
+/**
+ * Direct in-process background scan coordinator running on `Dispatchers.IO`.
+ *
+ * Eliminates WorkManager expedition/R8 delays so scanning starts instantaneously:
+ * 1. When the single root folder is chosen or changed.
+ * 2. Automatically at app startup.
+ * 3. On manual refresh / pull-to-refresh in Home.
+ */
 class LibrarySyncScheduler(
-    private val context: Context,
+    private val applicationScope: CoroutineScope,
+    private val preferencesRepository: LibraryPreferencesRepository,
+    private val libraryDao: LibraryDao,
+    private val scannerProvider: () -> DifferentialLibraryScanner,
 ) {
-    private val workManager: WorkManager
-        get() = WorkManager.getInstance(context)
+    private val _syncStatusFlow = MutableStateFlow(LibrarySyncStatus())
+    val syncStatusFlow: StateFlow<LibrarySyncStatus> = _syncStatusFlow.asStateFlow()
 
-    val syncStatusFlow: Flow<LibrarySyncStatus> = workManager
-        .getWorkInfosForUniqueWorkFlow(LibrarySyncWorker.UNIQUE_WORK_NAME)
-        .map { infos ->
-            val active = infos.firstOrNull {
-                it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED
-            }
-            if (active == null) {
-                LibrarySyncStatus(isScanning = false)
-            } else {
-                LibrarySyncStatus(
-                    isScanning = true,
-                    processedCount = active.progress.getInt(LibrarySyncWorker.KEY_PROCESSED_COUNT, 0),
-                    totalCount = active.progress.getInt(LibrarySyncWorker.KEY_TOTAL_COUNT, 0),
-                    currentFileName = active.progress.getString(LibrarySyncWorker.KEY_CURRENT_FILE),
-                )
-            }
-        }
+    @Volatile
+    private var activeScanJob: Job? = null
 
     fun enqueueImmediateSync(
         treeUri: Uri? = null,
         replaceExisting: Boolean = false,
+        clearOutsideNewRoot: Boolean = false,
     ) {
-        val inputBuilder = workDataOf(
-            LibrarySyncWorker.KEY_TREE_URI to treeUri?.toString(),
-        )
-        val request = OneTimeWorkRequestBuilder<LibrarySyncWorker>()
-            .setInputData(inputBuilder)
-            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-            .build()
-
-        val policy = if (replaceExisting) {
-            ExistingWorkPolicy.REPLACE
-        } else {
-            ExistingWorkPolicy.KEEP
+        val currentJob = activeScanJob
+        if (currentJob != null && currentJob.isActive && !replaceExisting) {
+            return
         }
-        workManager.enqueueUniqueWork(
-            LibrarySyncWorker.UNIQUE_WORK_NAME,
-            policy,
-            request,
-        )
+
+        val previousJob = activeScanJob
+        activeScanJob = applicationScope.launch(Dispatchers.IO) {
+            if (replaceExisting && previousJob != null && previousJob.isActive) {
+                runCatching { previousJob.cancelAndJoin() }
+            }
+
+            val resolvedUri: Uri = treeUri
+                ?: preferencesRepository.getRootFolderUri()?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                ?: return@launch
+
+            _syncStatusFlow.value = LibrarySyncStatus(isScanning = true)
+
+            try {
+                if (clearOutsideNewRoot) {
+                    libraryDao.deleteItemsOutsideTree(resolvedUri.toString())
+                }
+
+                scannerProvider().synchronize(
+                    treeUri = resolvedUri,
+                    onProgress = { progress ->
+                        _syncStatusFlow.value = LibrarySyncStatus(
+                            isScanning = true,
+                            processedCount = progress.processedCount,
+                            totalCount = progress.totalCount,
+                            currentFileName = progress.currentFileName,
+                        )
+                    },
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep existing healthy records intact if root permission was temporarily unavailable
+            } finally {
+                _syncStatusFlow.value = LibrarySyncStatus(isScanning = false)
+            }
+        }
     }
 }

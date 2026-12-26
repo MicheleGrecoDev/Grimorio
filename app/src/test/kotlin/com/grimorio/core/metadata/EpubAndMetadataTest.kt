@@ -2,6 +2,7 @@ package com.grimorio.core.metadata
 
 import com.grimorio.core.model.BookCategory
 import com.grimorio.core.model.BookFormat
+import com.grimorio.core.model.util.SafPathFormatter
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
 import org.apache.commons.compress.utils.SeekableInMemoryByteChannel
@@ -99,9 +100,25 @@ class EpubAndMetadataTest {
     }
 
     @Test
-    fun `BookFormat recognizes epub extension`() {
+    fun `BookFormat recognizes cbz zip pdf epub and cbr extensions case-insensitively`() {
         assertEquals(BookFormat.EPUB, BookFormat.fromFileName("Dune - Frank Herbert.epub"))
         assertEquals(BookFormat.EPUB, BookFormat.fromExtension(".EPUB"))
+        assertEquals(BookFormat.CBZ, BookFormat.fromFileName("Berserk Vol 01.CBZ"))
+        assertEquals(BookFormat.ZIP, BookFormat.fromFileName("OnePiece_104.Zip"))
+        assertEquals(BookFormat.PDF, BookFormat.fromFileName("Manuale.PDF"))
+        assertEquals(BookFormat.CBR, BookFormat.fromFileName("Dylan_Dog_01.CBR"))
+    }
+
+    @Test
+    fun `SafPathFormatter formats primary and SD tree URIs into readable Italian paths`() {
+        assertEquals(
+            "Archivio interno / Grimorio",
+            SafPathFormatter.toReadableTreePath("content://com.android.externalstorage.documents/tree/primary%3AGrimorio"),
+        )
+        assertEquals(
+            "Scheda SD (1A2B-3C4D) / Manga / Berserk",
+            SafPathFormatter.toReadableTreePath("content://com.android.externalstorage.documents/tree/1A2B-3C4D%3AManga%2FBerserk"),
+        )
     }
 
     private fun buildInMemoryEpub(

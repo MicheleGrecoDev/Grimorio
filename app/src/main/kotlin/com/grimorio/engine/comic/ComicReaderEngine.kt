@@ -9,9 +9,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
+import com.github.junrar.Archive
 import com.grimorio.core.model.util.NaturalSortComparator
 import com.grimorio.core.model.util.asNonClosingChannel
 import com.grimorio.core.model.util.isArchiveImageEntry
+import com.grimorio.core.storage.saf.PfdSeekableByteChannel
 import com.grimorio.engine.api.NormalizedRect
 import com.grimorio.engine.api.PageDimensions
 import com.grimorio.engine.api.ReaderEngine
@@ -22,35 +24,40 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipFile
-import java.io.FileInputStream
-import java.nio.channels.SeekableByteChannel
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Random-access CBZ/ZIP [ReaderEngine] backed by Apache Commons Compress [ZipFile] over a SAF
- * read-only [ParcelFileDescriptor] & [SeekableByteChannel].
+ * Random-access CBZ / ZIP / CBR [ReaderEngine] operating strictly via SAF
+ * `ContentResolver.openFileDescriptor(uri, "r")` and GC-safe [PfdSeekableByteChannel] (`Os.pread`).
  *
  * Key guarantees:
- * - Zero temp archive copies on disk.
+ * - Never uses `java.io.File(uri.path)`.
+ * - Zero temporary archive copies on disk.
  * - Mandatory [NaturalSortComparator] ordering of archive image entries (`2.jpg` < `10.jpg`).
- * - Subsampled full-page decoding + [BitmapRegionDecoder] sub-region tiling to avoid OOM on
- *   ultra-high-resolution double-page spreads.
+ * - Supports standard ZIP/CBZ archives, ZIP-disguised `.cbr` archives, and RAR4 `.cbr` archives.
  */
 class ComicReaderEngine(
     private val appContext: Context,
 ) : ReaderEngine {
 
+    private enum class ArchiveBackend { NONE, ZIP, RAR4 }
+
     private val archiveMutex = Mutex()
 
     private var pfd: ParcelFileDescriptor? = null
+    private var pfdChannel: PfdSeekableByteChannel? = null
     private var zipFile: ZipFile? = null
-    private var sortedEntries: List<ZipArchiveEntry> = emptyList()
+    private var backend: ArchiveBackend = ArchiveBackend.NONE
+    private var sortedZipEntries: List<ZipArchiveEntry> = emptyList()
+    private var sortedRarEntryNames: List<String> = emptyList()
     private val dimensionsCache = ConcurrentHashMap<Int, PageDimensions>()
 
-    // 16 MB in-memory LRU cache of compressed single-page bytes for zero-I/O pinch-to-zoom tiling
+    // 24 MB in-memory LRU cache of compressed single-page bytes for zero-I/O pinch-to-zoom tiling
     private val compressedPageCache = object : LruCache<Int, ByteArray>(COMPRESSED_CACHE_BYTES) {
         override fun sizeOf(key: Int, value: ByteArray): Int = value.size
     }
@@ -64,40 +71,87 @@ class ComicReaderEngine(
             isClosed = false
 
             val descriptor = appContext.contentResolver.openFileDescriptor(uri, "r")
-                ?: throw IllegalStateException("Impossibile aprire il file CBZ/ZIP in lettura: $uri")
+                ?: throw IOException("Impossibile aprire il file tramite SAF (descrittore nullo).")
 
             try {
-                val rawChannel = FileInputStream(descriptor.fileDescriptor).channel
-                rawChannel.position(0L)
+                val seekChannel = PfdSeekableByteChannel(descriptor, closePfdOnClose = false)
+                val magic = ByteBuffer.allocate(8)
+                seekChannel.position(0L)
+                val magicRead = seekChannel.read(magic)
 
-                val openedZip = ZipFile.Builder()
-                    .setSeekableByteChannel(rawChannel.asNonClosingChannel())
-                    .setUseUnicodeExtraFields(true)
-                    .setIgnoreLocalFileHeader(true)
-                    .get()
+                val isRar = magicRead >= 7 &&
+                    magic.get(0) == 0x52.toByte() && // 'R'
+                    magic.get(1) == 0x61.toByte() && // 'a'
+                    magic.get(2) == 0x72.toByte() && // 'r'
+                    magic.get(3) == 0x21.toByte() && // '!'
+                    magic.get(4) == 0x1A.toByte() &&
+                    magic.get(5) == 0x07.toByte()
 
-                val pages = ArrayList<ZipArchiveEntry>()
-                val enumeration = openedZip.entries
-                while (enumeration.hasMoreElements()) {
-                    val entry = enumeration.nextElement()
-                    if (!entry.isDirectory && isArchiveImageEntry(entry.name)) {
-                        pages.add(entry)
+                if (isRar) {
+                    val isRar5 = magicRead >= 8 && magic.get(6) == 0x01.toByte() && magic.get(7) == 0x00.toByte()
+                    if (isRar5) {
+                        throw IOException(
+                            "Questo archivio .cbr utilizza il formato proprietario RAR5. Convertilo in .cbz o .zip per la lettura diretta.",
+                        )
                     }
-                }
 
-                // Mandatory Natural Sort (e.g., "2.jpg" before "10.jpg", "ch01/2.png" before "ch01/10.png")
-                pages.sortWith { a, b ->
-                    NaturalSortComparator.compare(a.name, b.name)
-                }
+                    val rarPages = ParcelFileDescriptor.dup(descriptor.fileDescriptor).use { dup ->
+                        ParcelFileDescriptor.AutoCloseInputStream(dup).use { stream ->
+                            Archive(stream).use { rar ->
+                                rar.fileHeaders
+                                    .filter { !it.isDirectory && isArchiveImageEntry(it.fileName.replace('\\', '/')) }
+                                    .map { it.fileName }
+                                    .distinct()
+                                    .sortedWith { a, b ->
+                                        NaturalSortComparator.compare(
+                                            a.replace('\\', '/'),
+                                            b.replace('\\', '/'),
+                                        )
+                                    }
+                            }
+                        }
+                    }
 
-                if (pages.isEmpty()) {
-                    openedZip.close()
-                    throw IllegalStateException("Nessuna pagina immagine valida trovata nell'archivio")
-                }
+                    if (rarPages.isEmpty()) {
+                        throw IOException("Nessuna pagina immagine valida trovata nell'archivio CBR.")
+                    }
 
-                pfd = descriptor
-                zipFile = openedZip
-                sortedEntries = pages
+                    pfd = descriptor
+                    pfdChannel = seekChannel
+                    backend = ArchiveBackend.RAR4
+                    sortedRarEntryNames = rarPages
+                } else {
+                    seekChannel.position(0L)
+                    val openedZip = ZipFile.Builder()
+                        .setSeekableByteChannel(seekChannel.asNonClosingChannel())
+                        .setUseUnicodeExtraFields(true)
+                        .setIgnoreLocalFileHeader(true)
+                        .get()
+
+                    val pages = ArrayList<ZipArchiveEntry>()
+                    val enumeration = openedZip.entries
+                    while (enumeration.hasMoreElements()) {
+                        val entry = enumeration.nextElement()
+                        if (!entry.isDirectory && isArchiveImageEntry(entry.name)) {
+                            pages.add(entry)
+                        }
+                    }
+
+                    pages.sortWith { a, b ->
+                        NaturalSortComparator.compare(a.name, b.name)
+                    }
+
+                    if (pages.isEmpty()) {
+                        openedZip.close()
+                        throw IOException("Nessuna pagina immagine valida trovata nell'archivio CBZ/ZIP.")
+                    }
+
+                    pfd = descriptor
+                    pfdChannel = seekChannel
+                    zipFile = openedZip
+                    backend = ArchiveBackend.ZIP
+                    sortedZipEntries = pages
+                }
             } catch (t: Throwable) {
                 runCatching { descriptor.close() }
                 throw t
@@ -105,7 +159,11 @@ class ComicReaderEngine(
         }
     }
 
-    override fun getPageCount(): Int = sortedEntries.size
+    override fun getPageCount(): Int = when (backend) {
+        ArchiveBackend.ZIP -> sortedZipEntries.size
+        ArchiveBackend.RAR4 -> sortedRarEntryNames.size
+        ArchiveBackend.NONE -> 0
+    }
 
     override suspend fun getPageDimensions(pageIndex: Int): PageDimensions = withContext(Dispatchers.IO) {
         dimensionsCache[pageIndex]?.let { return@withContext it }
@@ -140,7 +198,7 @@ class ComicReaderEngine(
         }
 
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-            ?: throw IllegalStateException("Impossibile decodificare la pagina #${pageIndex + 1}")
+            ?: throw IOException("Impossibile decodificare l'immagine della pagina #${pageIndex + 1}.")
     }
 
     override suspend fun renderPageRegion(
@@ -169,7 +227,6 @@ class ComicReaderEngine(
             maxHeight = safeTargetH,
         )
 
-        // Primary path: hardware-backed sub-region decoding via BitmapRegionDecoder (no full-page allocation)
         val regionBitmap = runCatching {
             val decoder = createRegionDecoder(bytes)
             try {
@@ -187,7 +244,6 @@ class ComicReaderEngine(
             return@withContext regionBitmap
         }
 
-        // Fallback for formats unsupported by BitmapRegionDecoder (e.g. GIF / BMP)
         val fullFallback = renderPage(pageIndex, safeTargetW, safeTargetH)
         val fbLeft = (clamped.left * fullFallback.width).roundToInt().coerceIn(0, max(0, fullFallback.width - 1))
         val fbTop = (clamped.top * fullFallback.height).roundToInt().coerceIn(0, max(0, fullFallback.height - 1))
@@ -219,12 +275,22 @@ class ComicReaderEngine(
 
         val readBytes = archiveMutex.withLock {
             check(!isClosed) { "ComicReaderEngine è già stato chiuso" }
-            val activeZip = zipFile ?: throw IllegalStateException("Archivio non aperto")
-            val entry = sortedEntries.getOrNull(pageIndex)
-                ?: throw IndexOutOfBoundsException("Indice pagina $pageIndex fuori range (0..${sortedEntries.lastIndex})")
-
-            activeZip.getInputStream(entry).use { stream ->
-                stream.readBytes()
+            when (backend) {
+                ArchiveBackend.ZIP -> {
+                    val activeZip = zipFile ?: throw IOException("Archivio CBZ/ZIP non aperto")
+                    val entry = sortedZipEntries.getOrNull(pageIndex)
+                        ?: throw IndexOutOfBoundsException("Pagina $pageIndex fuori range")
+                    activeZip.getInputStream(entry).use { stream ->
+                        stream.readBytes()
+                    }
+                }
+                ArchiveBackend.RAR4 -> {
+                    val activePfd = pfd ?: throw IOException("Archivio CBR non aperto")
+                    val targetName = sortedRarEntryNames.getOrNull(pageIndex)
+                        ?: throw IndexOutOfBoundsException("Pagina $pageIndex fuori range")
+                    extractRarPageAndPrefetchNeighbors(activePfd, pageIndex, targetName)
+                }
+                ArchiveBackend.NONE -> throw IOException("Nessun archivio aperto")
             }
         }
 
@@ -234,6 +300,41 @@ class ComicReaderEngine(
             }
         }
         return readBytes
+    }
+
+    private fun extractRarPageAndPrefetchNeighbors(
+        activePfd: ParcelFileDescriptor,
+        targetIndex: Int,
+        targetName: String,
+    ): ByteArray {
+        val wantedIndices = setOf(targetIndex, targetIndex + 1, targetIndex + 2)
+            .filter { it in sortedRarEntryNames.indices }
+        val nameToIndex = wantedIndices.associateBy { sortedRarEntryNames[it] }
+        var targetBytes: ByteArray? = null
+
+        ParcelFileDescriptor.dup(activePfd.fileDescriptor).use { dup ->
+            ParcelFileDescriptor.AutoCloseInputStream(dup).use { stream ->
+                Archive(stream).use { rar ->
+                    var foundCount = 0
+                    for (header in rar.fileHeaders) {
+                        val matchedIdx = nameToIndex[header.fileName] ?: continue
+                        val baos = ByteArrayOutputStream()
+                        rar.extractFile(header, baos)
+                        val extracted = baos.toByteArray()
+                        if (matchedIdx == targetIndex) {
+                            targetBytes = extracted
+                        } else if (extracted.size <= MAX_SINGLE_CACHED_ENTRY_BYTES) {
+                            synchronized(compressedPageCache) {
+                                compressedPageCache.put(matchedIdx, extracted)
+                            }
+                        }
+                        foundCount++
+                        if (foundCount >= nameToIndex.size) break
+                    }
+                }
+            }
+        }
+        return targetBytes ?: throw IOException("Impossibile estrarre la pagina #${targetIndex + 1} dall'archivio CBR")
     }
 
     private fun decodeBounds(bytes: ByteArray): PageDimensions {
@@ -247,12 +348,13 @@ class ComicReaderEngine(
     }
 
     private fun createRegionDecoder(bytes: ByteArray): BitmapRegionDecoder {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val decoder: BitmapRegionDecoder? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             BitmapRegionDecoder.newInstance(bytes, 0, bytes.size)
         } else {
             @Suppress("DEPRECATION")
             BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false)
-        } ?: throw IllegalStateException("BitmapRegionDecoder non disponibile per questo formato")
+        }
+        return decoder ?: throw IOException("BitmapRegionDecoder non disponibile per questo formato")
     }
 
     private fun computePowerOfTwoSampleSize(
@@ -273,16 +375,20 @@ class ComicReaderEngine(
             compressedPageCache.evictAll()
         }
         dimensionsCache.clear()
-        sortedEntries = emptyList()
+        sortedZipEntries = emptyList()
+        sortedRarEntryNames = emptyList()
+        backend = ArchiveBackend.NONE
         runCatching { zipFile?.close() }
         zipFile = null
+        runCatching { pfdChannel?.close() }
+        pfdChannel = null
         runCatching { pfd?.close() }
         pfd = null
     }
 
     companion object {
-        private const val COMPRESSED_CACHE_BYTES = 16 * 1024 * 1024 // 16 MB
-        private const val MAX_SINGLE_CACHED_ENTRY_BYTES = 8 * 1024 * 1024 // 8 MB
+        private const val COMPRESSED_CACHE_BYTES = 24 * 1024 * 1024 // 24 MB
+        private const val MAX_SINGLE_CACHED_ENTRY_BYTES = 10 * 1024 * 1024 // 10 MB
         private const val MAX_BITMAP_EDGE_PX = 3072
         private const val MAX_TILE_EDGE_PX = 2560
     }

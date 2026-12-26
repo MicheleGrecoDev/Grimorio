@@ -41,13 +41,13 @@ import com.grimorio.core.model.util.readableLocation
 @Composable
 fun ReadingLocationAndStatusCard(
     item: LibraryItem,
-    estimatedRemainingLabel: String?,
+    pageCounterLabel: String,
+    readingTimeLabel: String,
     cardBorder: BorderStroke?,
     onSetStatus: (ReadingStatus) -> Unit,
     onClearHistory: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
-    val progress = item.progress
 
     Card(
         shape = RoundedCornerShape(24.dp),
@@ -56,6 +56,26 @@ fun ReadingLocationAndStatusCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Pagine", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    text = pageCounterLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Tempo di lettura", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    text = readingTimeLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row {
                     Icon(
@@ -72,32 +92,6 @@ fun ReadingLocationAndStatusCard(
                         text = item.readableLocation(),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Avanzamento", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                Text(
-                    text = if (progress != null && progress.totalPages > 0) {
-                        "Pag. ${progress.currentPage + 1} / ${progress.totalPages} • ${(progress.progressPercent * 100).toInt()}%"
-                    } else {
-                        "Non iniziato"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-
-            if (!estimatedRemainingLabel.isNullOrBlank()) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Tempo stimato rimanente", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = estimatedRemainingLabel,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.SemiBold,
                     )
                 }
             }

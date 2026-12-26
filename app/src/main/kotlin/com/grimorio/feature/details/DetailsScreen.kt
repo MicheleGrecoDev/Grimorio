@@ -69,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,14 +102,17 @@ fun DetailsRoute(
     onOpenScrapbook: () -> Unit = {},
 ) {
     val container = LocalAppContainer.current
+    val appContext = LocalContext.current.applicationContext
     val viewModel: DetailsViewModel = viewModel(key = "details_$itemId") {
         DetailsViewModel(
+            appContext = appContext,
             libraryDao = container.libraryDao,
             readingProgressDao = container.readingProgressDao,
             bookmarkDao = container.bookmarkDao,
             readingHistoryDao = container.readingHistoryDao,
             scrapbookDao = container.scrapbookDao,
             coverCacheManager = container.coverCacheManager,
+            engineFactory = container.readerEngineFactory,
         )
     }
     LaunchedEffect(itemId) {
@@ -377,66 +381,18 @@ fun DetailsScreen(
                         }
                     }
 
-                    // Progress indicator card (if started)
+                    // Primary Pill CTA ("Leggi" / "Continua") immediately visible above the fold
                     val progress = item.progress
-                    if (progress != null && progress.totalPages > 0) {
-                        Card(
-                            shape = RoundedCornerShape(24.dp),
-                            border = cardBorder,
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = "Progresso lettura",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Text(
-                                        text = "Pag. ${progress.currentPage + 1} / ${progress.totalPages} (${(progress.progressPercent * 100).toInt()}%)",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                                LinearProgressIndicator(
-                                    progress = { progress.progressPercent },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(8.dp)
-                                        .clip(CircleShape),
-                                )
-                            }
-                        }
-                    }
-
-                    ReadingLocationAndStatusCard(
-                        item = item,
-                        estimatedRemainingLabel = uiState.estimatedRemainingLabel,
-                        cardBorder = cardBorder,
-                        onSetStatus = onSetStatus,
-                        onClearHistory = { showClearHistoryDialog = true },
-                    )
-
-                    // Primary Pill CTA: "Continua (Pag. X/Y)"
                     val primaryCtaLabel = when {
-                        progress != null && progress.totalPages > 0 && item.readingStatus != ReadingStatus.UNREAD ->
-                            "Continua (Pag. ${progress.currentPage + 1}/${progress.totalPages})"
-                        else -> "Inizia a leggere"
+                        progress != null && progress.totalPages > 0 && item.readingStatus == ReadingStatus.READING ->
+                            "Continua (Pagina ${progress.currentPage + 1} di ${progress.totalPages})"
+                        item.readingStatus == ReadingStatus.COMPLETED ->
+                            "Rileggi volume"
+                        else -> "Leggi"
                     }
 
                     Button(
                         onClick = { onOpenReader(null) },
-                        enabled = !item.hasError,
                         shape = CircleShape,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -449,11 +405,81 @@ fun DetailsScreen(
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = if (item.hasError) "File illeggibile o corrotto" else primaryCtaLabel,
+                            text = primaryCtaLabel,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.ExtraBold,
                         )
                     }
+
+                    // Essential Progress & Time Card (always visible)
+                    Card(
+                        shape = RoundedCornerShape(24.dp),
+                        border = cardBorder,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "Avanzamento",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = uiState.pageCounterLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = {
+                                    when (item.readingStatus) {
+                                        ReadingStatus.COMPLETED -> 1f
+                                        ReadingStatus.READING -> progress?.progressPercent ?: 0f
+                                        ReadingStatus.UNREAD -> 0f
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(CircleShape),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "Tempo di lettura",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = uiState.readingTimeLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+
+                    ReadingLocationAndStatusCard(
+                        item = item,
+                        pageCounterLabel = uiState.pageCounterLabel,
+                        readingTimeLabel = uiState.readingTimeLabel,
+                        cardBorder = cardBorder,
+                        onSetStatus = onSetStatus,
+                        onClearHistory = { showClearHistoryDialog = true },
+                    )
 
                     // Quick Actions Row: Modifica Metadati & Segna come letto
                     Row(

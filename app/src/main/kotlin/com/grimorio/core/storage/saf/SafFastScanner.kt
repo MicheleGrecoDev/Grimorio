@@ -27,9 +27,11 @@ data class SafTreeScanResult(
 /**
  * High-performance recursive SAF scanner.
  *
- * ARCHITECTURAL CONSTRAINT: Strictly avoids `DocumentFile.listFiles()` (which triggers N+1 IPC
- * Binder roundtrips per file). Queries [android.content.ContentResolver] directly via
- * [DocumentsContract.buildChildDocumentsUriUsingTree] fetching all metadata columns in bulk.
+ * ARCHITECTURAL CONSTRAINTS:
+ * 1. Strictly avoids `DocumentFile.listFiles()` — queries [android.content.ContentResolver] directly
+ *    via [DocumentsContract.buildChildDocumentsUriUsingTree].
+ * 2. Matches book files strictly by case-insensitive `DISPLAY_NAME` extension
+ *    (`.cbz`, `.zip`, `.pdf`, `.epub`, `.cbr`) — NEVER filters files by `MIME_TYPE`.
  */
 class SafFastScanner(
     private val context: Context,
@@ -59,21 +61,26 @@ class SafFastScanner(
 
             runCatching {
                 resolver.query(childrenUri, PROJECTION, null, null, null)?.use { cursor ->
-                    val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                    val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                    val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                    val sizeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_SIZE)
-                    val modCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                    val modCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+
+                    if (idCol < 0 || nameCol < 0) return@use
 
                     while (cursor.moveToNext()) {
                         val docId = cursor.getString(idCol) ?: continue
-                        val displayName = cursor.getString(nameCol) ?: continue
+                        val displayName = cursor.getString(nameCol)?.trim() ?: continue
+                        if (displayName.isEmpty() || displayName.startsWith('.')) continue
 
-                        // Skip hidden/system dotfiles and folders (.Trash, .thumbnails, .DS_Store)
-                        if (displayName.startsWith('.')) continue
+                        val mimeType = if (mimeCol >= 0 && !cursor.isNull(mimeCol)) {
+                            cursor.getString(mimeCol).orEmpty()
+                        } else {
+                            ""
+                        }
 
-                        val mimeType = cursor.getString(mimeCol).orEmpty()
-
+                        // MIME_TYPE_DIR is checked exclusively to traverse subdirectories recursively
                         if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
                             val childPath = if (relativePath.isEmpty()) {
                                 displayName
@@ -82,16 +89,16 @@ class SafFastScanner(
                             }
                             dirQueue.addLast(docId to childPath)
                         } else if (isExternalFolderCoverName(displayName)) {
-                            // Prefer cover.* over folder.* when both exist in the same subfolder
                             val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                             val isCoverPreferred = displayName.startsWith("cover.", ignoreCase = true)
                             if (isCoverPreferred || relativePath !in folderCovers) {
                                 folderCovers[relativePath] = docUri
                             }
                         } else {
-                            val format = resolveBookFormat(displayName, mimeType) ?: continue
-                            val size = if (cursor.isNull(sizeCol)) 0L else cursor.getLong(sizeCol)
-                            val lastModified = if (cursor.isNull(modCol)) 0L else cursor.getLong(modCol)
+                            // Filter files strictly by DISPLAY_NAME extension (.cbz, .zip, .pdf, .epub, .cbr)
+                            val format = BookFormat.fromFileName(displayName) ?: continue
+                            val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
+                            val lastModified = if (modCol >= 0 && !cursor.isNull(modCol)) cursor.getLong(modCol) else 0L
                             val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
 
                             results.add(
@@ -119,17 +126,6 @@ class SafFastScanner(
 
     private fun isExternalFolderCoverName(displayName: String): Boolean =
         displayName.lowercase() in EXTERNAL_FOLDER_COVER_NAMES
-
-    private fun resolveBookFormat(displayName: String, mimeType: String): BookFormat? {
-        BookFormat.fromFileName(displayName)?.let { return it }
-        return when (mimeType.lowercase()) {
-            "application/pdf" -> BookFormat.PDF
-            "application/epub+zip" -> BookFormat.EPUB
-            "application/vnd.comicbook+zip", "application/x-cbz" -> BookFormat.CBZ
-            "application/zip" -> BookFormat.ZIP
-            else -> null
-        }
-    }
 
     companion object {
         private val EXTERNAL_FOLDER_COVER_NAMES = setOf(

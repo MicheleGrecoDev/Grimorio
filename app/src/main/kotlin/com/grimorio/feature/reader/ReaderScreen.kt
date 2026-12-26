@@ -37,8 +37,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -217,6 +219,7 @@ fun ReaderRoute(
             viewModel.flushProgressImmediately()
             onNavigateBack()
         },
+        onRetryOpen = viewModel::retryOpenDocument,
         onPageChanged = viewModel::onPageChanged,
         onToggleHud = viewModel::toggleHudVisibility,
         onToggleBookmark = viewModel::toggleBookmarkOnCurrentPage,
@@ -241,6 +244,7 @@ fun ReaderScreen(
     uiState: ReaderUiState,
     volumeEvents: kotlinx.coroutines.flow.SharedFlow<VolumePageAction>,
     onNavigateBack: () -> Unit,
+    onRetryOpen: () -> Unit = {},
     onPageChanged: (Int) -> Unit,
     onToggleHud: () -> Unit,
     onToggleBookmark: () -> Unit,
@@ -293,15 +297,30 @@ fun ReaderScreen(
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(24.dp),
+                        .padding(28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
+                    Icon(
+                        imageVector = GrimorioIcons.ErrorOutline,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(48.dp),
+                    )
                     Text(
                         text = uiState.errorMessage ?: "Errore apertura documento",
                         color = Color.White,
                         style = MaterialTheme.typography.titleMedium,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        FilledTonalButton(onClick = onNavigateBack, shape = CircleShape) {
+                            Text("Torna indietro", fontWeight = FontWeight.Bold)
+                        }
+                        Button(onClick = onRetryOpen, shape = CircleShape) {
+                            Text("Riprova", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
             else -> {

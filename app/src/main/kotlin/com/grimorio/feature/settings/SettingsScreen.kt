@@ -107,13 +107,20 @@ fun SettingsRoute(
     val viewModel: SettingsViewModel = viewModel {
         SettingsViewModel(
             repository = container.userPreferencesRepository,
+            libraryPreferencesRepository = container.preferencesRepository,
             updaterRepository = container.gitHubUpdaterRepository,
             localBackupManager = container.localBackupManager,
             syncScheduler = container.syncScheduler,
         )
     }
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val readableRootFolderPath by viewModel.readableRootFolderPath.collectAsStateWithLifecycle()
     val updaterState by viewModel.updaterState.collectAsStateWithLifecycle()
+
+    val rootFolderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+        onResult = viewModel::onRootLibraryFolderChanged,
+    )
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip"),
@@ -141,8 +148,10 @@ fun SettingsRoute(
 
     SettingsScreen(
         prefs = prefs,
+        readableRootFolderPath = readableRootFolderPath,
         updaterState = updaterState,
         onUpdate = viewModel::update,
+        onChangeRootFolderClick = { rootFolderPickerLauncher.launch(null) },
         onCheckUpdatesClick = viewModel::checkForUpdates,
         onStartUpdateDownload = {
             viewModel.startDownload { intent -> runCatching { context.startActivity(intent) } }
@@ -172,8 +181,10 @@ fun SettingsRoute(
 @Composable
 fun SettingsScreen(
     prefs: UserPreferences,
+    readableRootFolderPath: String = "Nessuna cartella selezionata",
     updaterState: UpdaterUiState,
     onUpdate: ((UserPreferences) -> UserPreferences) -> Unit,
+    onChangeRootFolderClick: () -> Unit = {},
     onCheckUpdatesClick: () -> Unit,
     onStartUpdateDownload: () -> Unit,
     onCancelUpdateDownload: () -> Unit,
@@ -224,6 +235,11 @@ fun SettingsScreen(
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
+            LibraryRootFolderSection(
+                readablePath = readableRootFolderPath,
+                onChangeFolderClick = onChangeRootFolderClick,
+            )
+
             ThemePreviewCard(prefs)
 
             AppearanceSection(prefs, onUpdate)
@@ -254,6 +270,41 @@ fun SettingsScreen(
             onAuthorizeOrInstall = onAuthorizeOrInstallUpdate,
             onDismiss = onDismissUpdateSheet,
         )
+    }
+}
+
+// ───────────────────────────── Cartella Libreria Unica ─────────────────────────────
+
+@Composable
+private fun LibraryRootFolderSection(
+    readablePath: String,
+    onChangeFolderClick: () -> Unit,
+) {
+    SettingsSection(title = "Cartella Libreria") {
+        InfoRow(
+            title = "Percorso cartella radice attuale",
+            value = readablePath,
+        )
+        FilledTonalButton(
+            onClick = onChangeFolderClick,
+            shape = CircleShape,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .height(50.dp),
+        ) {
+            Icon(
+                imageVector = GrimorioIcons.FolderOpen,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "Cambia cartella libreria",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+        }
     }
 }
 
