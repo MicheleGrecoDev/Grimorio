@@ -8,6 +8,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -49,7 +50,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -58,6 +58,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -126,7 +127,6 @@ import com.grimorio.core.model.ReaderOverrideTarget
 import com.grimorio.core.model.ReaderScaleType
 import com.grimorio.core.model.ReadingDirection
 import com.grimorio.core.preferences.UserPreferences
-import com.grimorio.engine.api.NormalizedRect
 import com.grimorio.engine.api.PageDimensions
 import com.grimorio.engine.api.ReaderEngine
 import com.grimorio.engine.api.coil.ReaderPageRequest
@@ -142,7 +142,6 @@ fun ReaderRoute(
     itemId: Long,
     initialPage: Int? = null,
     onNavigateBack: () -> Unit,
-    onOpenNextInOrder: (Long) -> Unit = {},
 ) {
     val container = LocalAppContainer.current
     val prefsScope = rememberCoroutineScope()
@@ -154,10 +153,7 @@ fun ReaderRoute(
             bookmarkDao = container.bookmarkDao,
             readingHistoryDao = container.readingHistoryDao,
             pinnedReferenceDao = container.pinnedReferenceDao,
-            readingOrderDao = container.readingOrderDao,
-            scrapbookDao = container.scrapbookDao,
             coverCacheManager = container.coverCacheManager,
-            scrapbookStorageManager = container.scrapbookStorageManager,
             engineFactory = container.readerEngineFactory,
             volumeKeyController = container.volumeKeyController,
         )
@@ -277,10 +273,6 @@ fun ReaderRoute(
         onSnackbarShown = viewModel::consumeSnackbarMessage,
         onPinPage = viewModel::pinCurrentPage,
         onUnpinPage = viewModel::unpinPage,
-        onSaveScrapbookFullPage = viewModel::saveScrapbookFullPage,
-        onSaveScrapbookCrop = viewModel::saveScrapbookCrop,
-        onSaveScrapbookQuote = viewModel::saveScrapbookQuote,
-        onOpenNextInOrder = onOpenNextInOrder,
         onPrefsChange = { transform ->
             prefsScope.launch { container.userPreferencesRepository.update(transform) }
         },
@@ -308,10 +300,6 @@ fun ReaderScreen(
     onSnackbarShown: () -> Unit,
     onPinPage: (String) -> Unit,
     onUnpinPage: (Int) -> Unit,
-    onSaveScrapbookFullPage: (String?) -> Unit,
-    onSaveScrapbookCrop: (NormalizedRect, String?) -> Unit,
-    onSaveScrapbookQuote: (String, String?) -> Unit,
-    onOpenNextInOrder: (Long) -> Unit,
     onPrefsChange: ((UserPreferences) -> UserPreferences) -> Unit,
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -323,7 +311,6 @@ fun ReaderScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showIndexToolsSheet by remember { mutableStateOf(false) }
     var showGlossarySheet by remember { mutableStateOf(false) }
-    var showScrapbookSheet by remember { mutableStateOf(false) }
 
     val isEpub = uiState.item?.format == BookFormat.EPUB
     var isTextReflowMode by remember(uiState.item?.id, isEpub) {
@@ -338,20 +325,25 @@ fun ReaderScreen(
         onSnackbarShown()
     }
 
+    val frameSpec = if (reduceMotion) snap<androidx.compose.ui.unit.Dp>() else spring(stiffness = Spring.StiffnessMedium)
     val frameHorizontalPadding by animateDpAsState(
         targetValue = if (uiState.isHudVisible) 20.dp else 0.dp,
+        animationSpec = frameSpec,
         label = "reader_frame_h_pad",
     )
     val frameTopPadding by animateDpAsState(
         targetValue = if (uiState.isHudVisible) 118.dp else 0.dp,
+        animationSpec = frameSpec,
         label = "reader_frame_top_pad",
     )
     val frameBottomPadding by animateDpAsState(
         targetValue = if (uiState.isHudVisible && uiState.totalPages > 0) 156.dp else 0.dp,
+        animationSpec = frameSpec,
         label = "reader_frame_bottom_pad",
     )
     val frameCornerRadius by animateDpAsState(
         targetValue = if (uiState.isHudVisible) 24.dp else 0.dp,
+        animationSpec = frameSpec,
         label = "reader_frame_corner",
     )
 
@@ -533,26 +525,6 @@ fun ReaderScreen(
             )
         }
 
-        // "Prossimo nell'ordine" pill when HUD is hidden on last page
-        val nextInOrder = uiState.nextInOrder
-        if (!uiState.isHudVisible && nextInOrder != null && uiState.totalPages > 0 && uiState.currentPage >= uiState.totalPages - 1) {
-            ExtendedFloatingActionButton(
-                onClick = { onOpenNextInOrder(nextInOrder.first) },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 24.dp, start = 24.dp, end = 24.dp),
-                shape = CircleShape,
-            ) {
-                Text(
-                    text = "Prossimo nell'ordine: ${nextInOrder.second}",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-        }
-
         // ───────────────────── 03 · Top Bar + Sub-bar Controlli Rapidi ─────────────────────
         AnimatedVisibility(
             visible = uiState.isHudVisible,
@@ -687,15 +659,28 @@ fun ReaderScreen(
                 ) {
                     // 1. Slider / Progress bar lineare viola a tutta larghezza
                     val isRtlSlider = uiState.readingDirection == ReadingDirection.RTL
+                    val maxPageFloat = (totalPages - 1).coerceAtLeast(1).toFloat()
+                    val pageSliderState = remember(maxPageFloat) {
+                        SliderState(
+                            value = uiState.currentPage.toFloat().coerceIn(0f, maxPageFloat),
+                            trackRange = 0f..maxPageFloat,
+                        )
+                    }
+                    LaunchedEffect(uiState.currentPage, maxPageFloat) {
+                        val target = uiState.currentPage.toFloat().coerceIn(0f, maxPageFloat)
+                        if (kotlin.math.abs(pageSliderState.value - target) >= 0.5f) {
+                            pageSliderState.value = target
+                        }
+                    }
                     CompositionLocalProvider(
                         LocalLayoutDirection provides if (isRtlSlider) LayoutDirection.Rtl else LayoutDirection.Ltr,
                     ) {
                         Slider(
-                            value = uiState.currentPage.toFloat(),
+                            state = pageSliderState,
                             onValueChange = { raw ->
+                                pageSliderState.value = raw
                                 onPageChanged(raw.roundToInt())
                             },
-                            valueRange = 0f..(totalPages - 1).coerceAtLeast(1).toFloat(),
                             enabled = totalPages > 1,
                             colors = SliderDefaults.colors(
                                 thumbColor = MaterialTheme.colorScheme.primary,
@@ -786,11 +771,9 @@ fun ReaderScreen(
                             onClick = {
                                 if (!isOnLastPage) {
                                     onPageChanged(uiState.currentPage + 1)
-                                } else if (nextInOrder != null) {
-                                    onOpenNextInOrder(nextInOrder.first)
                                 }
                             },
-                            enabled = !isOnLastPage || nextInOrder != null,
+                            enabled = !isOnLastPage,
                             shape = GrimorioShapes.Pill,
                             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -808,7 +791,7 @@ fun ReaderScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isOnLastPage && nextInOrder != null) "Prossimo vol." else "Avanti",
+                                text = "Avanti",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -852,10 +835,6 @@ fun ReaderScreen(
                 onPageChanged(pageIdx)
             },
             onToggleBookmark = onToggleBookmark,
-            onOpenScrapbookCapture = {
-                showIndexToolsSheet = false
-                showScrapbookSheet = true
-            },
             onOpenGlossary = {
                 showIndexToolsSheet = false
                 showGlossarySheet = true
@@ -898,20 +877,6 @@ fun ReaderScreen(
             seriesFolderPath = activeItem.folderPath,
             seriesDisplayName = activeItem.seriesName ?: activeItem.displayFolderName,
             onDismiss = { showGlossarySheet = false },
-        )
-    }
-
-    val activeEngine = uiState.engine
-    if (showScrapbookSheet && activeEngine != null) {
-        ScrapbookCaptureSheet(
-            documentKey = uiState.documentKey,
-            pageIndex = uiState.currentPage,
-            engine = activeEngine,
-            isRtl = uiState.readingDirection == ReadingDirection.RTL,
-            onSaveFullPage = onSaveScrapbookFullPage,
-            onSaveCrop = onSaveScrapbookCrop,
-            onSaveQuote = onSaveScrapbookQuote,
-            onDismiss = { showScrapbookSheet = false },
         )
     }
 }
@@ -981,7 +946,6 @@ private fun ReaderIndexAndToolsSheet(
     hasEngine: Boolean,
     onJumpToPage: (Int) -> Unit,
     onToggleBookmark: () -> Unit,
-    onOpenScrapbookCapture: () -> Unit,
     onOpenGlossary: () -> Unit,
     onSetPageAsCover: () -> Unit,
     onDismiss: () -> Unit,
@@ -1018,13 +982,6 @@ private fun ReaderIndexAndToolsSheet(
             )
 
             if (hasEngine) {
-                ReaderToolActionCard(
-                    icon = GrimorioIcons.ContentCut,
-                    title = "Salva nello Scrapbook",
-                    subtitle = "Ritaglia una vignetta, salva l'intera tavola o annota una citazione",
-                    onClick = onOpenScrapbookCapture,
-                )
-
                 ReaderToolActionCard(
                     icon = GrimorioIcons.Image,
                     title = "Imposta questa pagina come copertina",
@@ -1187,7 +1144,7 @@ private fun VerticalWebtoonViewport(
 
     var webtoonScale by remember { mutableFloatStateOf(1f) }
     var webtoonPanX by remember { mutableFloatStateOf(0f) }
-    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+    val transformState = rememberTransformableState { _, zoomChange, panChange, _ ->
         val nextScale = (webtoonScale * zoomChange).coerceIn(1f, 3.5f)
         webtoonScale = nextScale
         webtoonPanX = if (nextScale <= 1.01f) 0f else webtoonPanX + panChange.x

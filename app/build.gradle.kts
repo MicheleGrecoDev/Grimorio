@@ -17,8 +17,8 @@ android {
         applicationId = "com.grimorio.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 5
-        versionName = "1.1.0"
+        versionCode = 6
+        versionName = "1.2.0"
     }
 
     signingConfigs {
@@ -108,7 +108,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.navigation.compose)
-    implementation(libs.androidx.startup.runtime)
 
     // Compose & Material 3 Expressive
     implementation(platform(libs.androidx.compose.bom))
@@ -126,16 +125,12 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.datastore.preferences)
 
-    // WorkManager (Differential SAF Sync)
-    implementation(libs.androidx.work.runtime.ktx)
-
-    // Coil 3 (100% Offline Local Decoders Only) & Palette & Commons Compress
+    // Coil 3 (100% Offline Local Decoders Only) & Palette
     implementation(libs.coil.core)
     implementation(libs.coil.compose)
     implementation(libs.androidx.palette.ktx)
 
-    // Biometric (Scaffale Protetto) & Archive Engines (CBZ/ZIP/EPUB/CBR)
-    implementation(libs.androidx.biometric)
+    // Archive Engines (CBZ/ZIP/EPUB/CBR)
     implementation(libs.apache.commons.compress)
     implementation(libs.junrar)
 

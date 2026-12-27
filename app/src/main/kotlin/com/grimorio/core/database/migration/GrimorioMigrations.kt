@@ -7,7 +7,7 @@ object GrimorioMigrations {
 
     /**
      * v1 -> v2: purely additive (7 new tables). Existing tables are untouched, so no user data
-     * is rewritten. SQL mirrors schemas/.../2.json exactly (Room validates it on open).
+     * is rewritten.
      */
     val MIGRATION_1_2 = object : Migration(1, 2) {
         override fun migrate(db: SupportSQLiteDatabase) {
@@ -45,5 +45,18 @@ object GrimorioMigrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+    /**
+     * v3 -> v4: drops tables belonging to removed features (reading orders, scrapbook, hidden folders)
+     * while preserving library items, reading progress, bookmarks, reader overrides, and per-item reading time.
+     */
+    val MIGRATION_3_4 = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("DROP TABLE IF EXISTS `reading_order_items`")
+            db.execSQL("DROP TABLE IF EXISTS `reading_orders`")
+            db.execSQL("DROP TABLE IF EXISTS `scrapbook_entries`")
+            db.execSQL("DROP TABLE IF EXISTS `hidden_folders`")
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 }

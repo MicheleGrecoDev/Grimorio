@@ -1,5 +1,7 @@
 package com.grimorio.core.preferences
 
+import androidx.compose.runtime.Immutable
+
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 /** Palette statiche curate, usate quando il colore dinamico (Monet) è spento o non disponibile. */
@@ -32,6 +34,7 @@ enum class TapZonePreset(val label: String, val subtitle: String) {
  * Tutte le preferenze utente. Immutabile: ogni modifica passa da
  * [UserPreferencesRepository.update] e si propaga via StateFlow a tutta l'app.
  */
+@Immutable
 data class UserPreferences(
     // Aspetto
     val themeMode: ThemeMode = ThemeMode.SYSTEM,

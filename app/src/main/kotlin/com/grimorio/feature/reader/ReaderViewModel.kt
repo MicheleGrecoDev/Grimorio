@@ -1,34 +1,29 @@
 package com.grimorio.feature.reader
 
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.grimorio.core.database.dao.BookmarkDao
 import com.grimorio.core.database.dao.LibraryDao
-import com.grimorio.core.database.dao.ReaderSettingsOverrideDao
 import com.grimorio.core.database.dao.PinnedReferenceDao
+import com.grimorio.core.database.dao.ReaderSettingsOverrideDao
 import com.grimorio.core.database.dao.ReadingHistoryDao
-import com.grimorio.core.database.dao.ReadingOrderDao
-import com.grimorio.core.database.dao.ScrapbookDao
-import com.grimorio.core.database.entity.PinnedReferenceEntity
 import com.grimorio.core.database.dao.ReadingProgressDao
-import com.grimorio.core.database.entity.ReadingHistoryEntity
+import com.grimorio.core.database.entity.PinnedReferenceEntity
 import com.grimorio.core.database.entity.ReaderSettingsOverrideEntity
+import com.grimorio.core.database.entity.ReadingHistoryEntity
 import com.grimorio.core.database.entity.ReadingProgressEntity
-import com.grimorio.core.database.entity.ScrapbookEntryEntity
 import com.grimorio.core.database.mapper.toDomain
 import com.grimorio.core.model.LibraryItem
 import com.grimorio.core.model.ReaderOverrideTarget
 import com.grimorio.core.model.ReaderScaleType
 import com.grimorio.core.model.ReadingDirection
 import com.grimorio.core.model.ReadingProgress
-import com.grimorio.core.model.ScrapbookEntryType
+import com.grimorio.core.model.ReadingStatus
 import com.grimorio.core.storage.cover.CoverCacheManager
-import com.grimorio.core.storage.scrapbook.ScrapbookStorageManager
-import com.grimorio.engine.api.NormalizedRect
 import com.grimorio.engine.api.ReaderEngine
 import com.grimorio.engine.api.ReaderEngineFactory
-import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -44,7 +39,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.FileNotFoundException
+import java.io.IOException
 
+@Immutable
 data class ReaderUiState(
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
@@ -59,12 +57,10 @@ data class ReaderUiState(
     val keepScreenOn: Boolean = true,
     val isFolderLevelOverride: Boolean = false,
     val bookmarkedPages: Set<Int> = emptySet(),
-    val isHudVisible: Boolean = false,
+    val isHudVisible: Boolean = true,
     val isSettingCover: Boolean = false,
     val snackbarMessage: String? = null,
     val pinnedReferences: List<PinnedReferenceEntity> = emptyList(),
-    /** "Prossimo nell'ordine": (itemId, title) resolved from the first Reading Order that has a successor. */
-    val nextInOrder: Pair<Long, String>? = null,
 ) {
     val isCurrentPageBookmarked: Boolean
         get() = currentPage in bookmarkedPages
@@ -78,15 +74,11 @@ class ReaderViewModel(
     private val bookmarkDao: BookmarkDao,
     private val readingHistoryDao: ReadingHistoryDao,
     private val pinnedReferenceDao: PinnedReferenceDao,
-    private val readingOrderDao: ReadingOrderDao,
-    private val scrapbookDao: ScrapbookDao,
     private val coverCacheManager: CoverCacheManager,
-    private val scrapbookStorageManager: ScrapbookStorageManager,
     private val engineFactory: ReaderEngineFactory,
     val volumeKeyController: VolumeKeyNavigationController,
 ) : ViewModel() {
 
-    // Dedicated non-UI IO scope for guaranteed onPause / onCleared progress flushes
     private val persistenceFlushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _uiState = MutableStateFlow(ReaderUiState())
@@ -99,13 +91,11 @@ class ReaderViewModel(
     private var activeEngine: ReaderEngine? = null
     private var observersJob: Job? = null
 
-    // Reading-session tracking (feeds Cronologia, heatmap and reading speed)
     private var sessionStartMs: Long? = null
     private val sessionPages = mutableSetOf<Int>()
     private var sessionLastPage = 0
 
     init {
-        // Asynchronous progress persistence with 500ms debounce
         viewModelScope.launch {
             pageSaveSignal
                 .debounce(PROGRESS_SAVE_DEBOUNCE_MS)
@@ -170,9 +160,11 @@ class ReaderViewModel(
             engineResult.onFailure { error ->
                 val userFriendlyError = when (error) {
                     is SecurityException ->
-                        "Permesso SAF mancante o revocato per questo file. Vai in Impostazioni → Cartella Libreria e riconferma la cartella."
+                        "Permesso SAF mancante o revocato per questo file. Vai in Impostazioni → Cartella libreria e riconferma la cartella."
+                    is FileNotFoundException ->
+                        "File non trovato nella cartella libreria. Potrebbe essere stato spostato o eliminato."
                     is IOException ->
-                        error.localizedMessage ?: "Errore I/O durante l'apertura del file tramite SAF."
+                        error.localizedMessage ?: "File illeggibile o corrotto durante l'apertura tramite SAF."
                     else ->
                         error.localizedMessage ?: "Impossibile aprire il documento (${error.javaClass.simpleName})."
                 }
@@ -194,7 +186,7 @@ class ReaderViewModel(
                 }
             }
             val totalPages = openedEngine.getPageCount().coerceAtLeast(1)
-            val savedPage = if (domainItem.readingStatus == com.grimorio.core.model.ReadingStatus.UNREAD) {
+            val savedPage = if (domainItem.readingStatus == ReadingStatus.UNREAD) {
                 0
             } else {
                 domainItem.progress?.currentPage ?: 0
@@ -213,7 +205,6 @@ class ReaderViewModel(
                 )
             }
 
-            // Queue initial progress record
             pageSaveSignal.value = startPage to totalPages
             beginSession(startPage)
 
@@ -230,13 +221,6 @@ class ReaderViewModel(
                 pinnedReferenceDao.observeForItem(item.id).collectLatest { pins ->
                     _uiState.update { it.copy(pinnedReferences = pins) }
                 }
-            }
-
-            launch {
-                val next = readingOrderDao.getOrderIdsContaining(item.id).firstNotNullOfOrNull { orderId ->
-                    readingOrderDao.getNextInOrder(orderId, item.id)
-                }
-                _uiState.update { it.copy(nextInOrder = next?.let { n -> n.id to n.title }) }
             }
 
             launch {
@@ -299,14 +283,12 @@ class ReaderViewModel(
         sessionLastPage = page
     }
 
-    /** Called on ON_RESUME: a new session starts when the reader comes back to the foreground. */
     fun onReaderResumed() {
         if (sessionStartMs == null && _uiState.value.item != null) {
             beginSession(_uiState.value.currentPage)
         }
     }
 
-    /** Closes the running session and stores it in `reading_history` (ignores accidental opens < 1 s). */
     private fun endSession(itemId: Long) {
         val start = sessionStartMs ?: return
         val now = System.currentTimeMillis()
@@ -325,10 +307,6 @@ class ReaderViewModel(
         }
     }
 
-    /**
-     * Immediate synchronous-trigger flush executed on `Lifecycle.Event.ON_PAUSE`
-     * so progress is never lost if the user switches apps or locks the device.
-     */
     fun flushProgressImmediately() {
         val state = _uiState.value
         val item = state.item ?: return
@@ -394,10 +372,6 @@ class ReaderViewModel(
         }
     }
 
-    /**
-     * Renders the currently visible page and saves it as the volume's custom WebP cover
-     * ("Imposta questa pagina come copertina") without modifying the original archive/PDF.
-     */
     fun setCurrentPageAsCover() {
         val state = _uiState.value
         val item = state.item ?: return
@@ -458,7 +432,6 @@ class ReaderViewModel(
         val item = _uiState.value.item ?: return
         viewModelScope.launch {
             val targetId = if (applyToFolder) {
-                // Remove item-specific override so folder override governs cleanly
                 settingsOverrideDao.deleteOverride(ReaderOverrideTarget.forItem(item.id))
                 ReaderOverrideTarget.forFolder(item.folderPath)
             } else {
@@ -473,102 +446,6 @@ class ReaderViewModel(
                     keepScreenOn = keepScreenOn,
                 ),
             )
-        }
-    }
-
-    fun saveScrapbookFullPage(note: String?) {
-        val state = _uiState.value
-        val item = state.item ?: return
-        val engine = state.engine ?: return
-        val pageIndex = state.currentPage
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val bitmap = engine.renderPage(pageIndex, maxWidthPx = 1600, maxHeightPx = 2200)
-                    val path = try {
-                        scrapbookStorageManager.saveScrapbookBitmap(item.id, pageIndex, bitmap)
-                    } finally {
-                        bitmap.recycle()
-                    }
-                    scrapbookDao.insert(
-                        ScrapbookEntryEntity(
-                            itemId = item.id,
-                            type = ScrapbookEntryType.FULL_PAGE,
-                            imageCachePath = path,
-                            quoteText = null,
-                            pageIndex = pageIndex,
-                            note = note,
-                            createdAt = System.currentTimeMillis(),
-                        ),
-                    )
-                }
-            }.onSuccess {
-                _uiState.update { it.copy(snackbarMessage = "Pagina ${pageIndex + 1} salvata nello Scrapbook") }
-            }.onFailure {
-                _uiState.update { it.copy(snackbarMessage = "Impossibile salvare la pagina nello Scrapbook") }
-            }
-        }
-    }
-
-    fun saveScrapbookCrop(cropRect: NormalizedRect, note: String?) {
-        val state = _uiState.value
-        val item = state.item ?: return
-        val engine = state.engine ?: return
-        val pageIndex = state.currentPage
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val bitmap = engine.renderPageRegion(
-                        pageIndex = pageIndex,
-                        cropRect = cropRect.clamped(),
-                        targetWidthPx = 1400,
-                        targetHeightPx = 1800,
-                    )
-                    val path = try {
-                        scrapbookStorageManager.saveScrapbookBitmap(item.id, pageIndex, bitmap)
-                    } finally {
-                        bitmap.recycle()
-                    }
-                    scrapbookDao.insert(
-                        ScrapbookEntryEntity(
-                            itemId = item.id,
-                            type = ScrapbookEntryType.IMAGE_CROP,
-                            imageCachePath = path,
-                            quoteText = null,
-                            pageIndex = pageIndex,
-                            note = note,
-                            createdAt = System.currentTimeMillis(),
-                        ),
-                    )
-                }
-            }.onSuccess {
-                _uiState.update { it.copy(snackbarMessage = "Ritaglio vignetta salvato nello Scrapbook") }
-            }.onFailure {
-                _uiState.update { it.copy(snackbarMessage = "Impossibile salvare il ritaglio") }
-            }
-        }
-    }
-
-    fun saveScrapbookQuote(quoteText: String, note: String?) {
-        val state = _uiState.value
-        val item = state.item ?: return
-        val pageIndex = state.currentPage
-        if (quoteText.isBlank()) return
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                scrapbookDao.insert(
-                    ScrapbookEntryEntity(
-                        itemId = item.id,
-                        type = ScrapbookEntryType.TEXT_QUOTE,
-                        imageCachePath = null,
-                        quoteText = quoteText.trim(),
-                        pageIndex = pageIndex,
-                        note = note,
-                        createdAt = System.currentTimeMillis(),
-                    ),
-                )
-            }
-            _uiState.update { it.copy(snackbarMessage = "Citazione salvata nello Scrapbook") }
         }
     }
 

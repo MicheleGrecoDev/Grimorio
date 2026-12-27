@@ -1,5 +1,8 @@
 package com.grimorio.core.model
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class Bookmark(
     val id: Long = 0L,
     val itemId: Long,

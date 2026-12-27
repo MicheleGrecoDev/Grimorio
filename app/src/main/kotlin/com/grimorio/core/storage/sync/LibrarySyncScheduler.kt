@@ -1,6 +1,8 @@
 package com.grimorio.core.storage.sync
 
 import android.net.Uri
+import android.util.Log
+import androidx.compose.runtime.Immutable
 import com.grimorio.core.database.dao.LibraryDao
 import com.grimorio.core.storage.preferences.LibraryPreferencesRepository
 import kotlinx.coroutines.CancellationException
@@ -13,11 +15,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+@Immutable
 data class LibrarySyncStatus(
     val isScanning: Boolean = false,
     val processedCount: Int = 0,
     val totalCount: Int = 0,
     val currentFileName: String? = null,
+    val lastDiscoveredCount: Int? = null,
+    val lastError: String? = null,
+    val needsFolderPermission: Boolean = false,
 )
 
 /**
@@ -58,7 +64,23 @@ class LibrarySyncScheduler(
 
             val resolvedUri: Uri = treeUri
                 ?: preferencesRepository.getRootFolderUri()?.let { runCatching { Uri.parse(it) }.getOrNull() }
-                ?: return@launch
+                ?: run {
+                    _syncStatusFlow.value = LibrarySyncStatus(
+                        isScanning = false,
+                        needsFolderPermission = true,
+                        lastError = "Nessuna cartella libreria selezionata.",
+                    )
+                    return@launch
+                }
+
+            if (!preferencesRepository.hasValidReadPermission(resolvedUri)) {
+                _syncStatusFlow.value = LibrarySyncStatus(
+                    isScanning = false,
+                    needsFolderPermission = true,
+                    lastError = "Permesso di accesso alla cartella revocato dal sistema. Seleziona nuovamente la cartella libreria.",
+                )
+                return@launch
+            }
 
             _syncStatusFlow.value = LibrarySyncStatus(isScanning = true)
 
@@ -67,7 +89,7 @@ class LibrarySyncScheduler(
                     libraryDao.deleteItemsOutsideTree(resolvedUri.toString())
                 }
 
-                scannerProvider().synchronize(
+                val summary = scannerProvider().synchronize(
                     treeUri = resolvedUri,
                     onProgress = { progress ->
                         _syncStatusFlow.value = LibrarySyncStatus(
@@ -78,13 +100,38 @@ class LibrarySyncScheduler(
                         )
                     },
                 )
+                _syncStatusFlow.value = LibrarySyncStatus(
+                    isScanning = false,
+                    processedCount = summary.totalDiscovered,
+                    totalCount = summary.totalDiscovered,
+                    lastDiscoveredCount = summary.totalDiscovered,
+                    lastError = null,
+                    needsFolderPermission = false,
+                )
             } catch (ce: CancellationException) {
+                _syncStatusFlow.value = _syncStatusFlow.value.copy(isScanning = false)
                 throw ce
-            } catch (_: Throwable) {
-                // Keep existing healthy records intact if root permission was temporarily unavailable
-            } finally {
-                _syncStatusFlow.value = LibrarySyncStatus(isScanning = false)
+            } catch (se: SecurityException) {
+                Log.e(TAG, "SAF permission error during library sync for $resolvedUri", se)
+                _syncStatusFlow.value = LibrarySyncStatus(
+                    isScanning = false,
+                    needsFolderPermission = true,
+                    lastError = se.localizedMessage
+                        ?: "Permesso di accesso alla cartella mancante o revocato. Riconferma la cartella libreria.",
+                )
+            } catch (t: Throwable) {
+                Log.e(TAG, "Unexpected error during library sync for $resolvedUri", t)
+                _syncStatusFlow.value = LibrarySyncStatus(
+                    isScanning = false,
+                    needsFolderPermission = false,
+                    lastError = t.localizedMessage
+                        ?: "Errore durante la scansione della cartella libreria.",
+                )
             }
         }
+    }
+
+    companion object {
+        private const val TAG = "LibrarySyncScheduler"
     }
 }

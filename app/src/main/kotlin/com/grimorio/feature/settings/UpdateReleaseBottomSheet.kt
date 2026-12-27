@@ -1,6 +1,13 @@
 package com.grimorio.feature.settings
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -49,6 +58,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.grimorio.app.ui.icons.GrimorioIcons
 import com.grimorio.app.ui.theme.GrimorioShapes
 import com.grimorio.app.ui.theme.GrimorioTheme
+import com.grimorio.app.ui.theme.LocalReduceMotion
 import com.grimorio.app.ui.theme.LocalUserPreferences
 import com.grimorio.core.updater.AvailableUpdateInfo
 import java.util.Locale
@@ -73,8 +83,21 @@ fun UpdateReleaseBottomSheet(
 ) {
     val ext = GrimorioTheme.extendedColors
     val highContrast = LocalUserPreferences.current.highContrast
+    val reduceMotion = LocalReduceMotion.current
     val isCompleted = downloadState is ApkDownloadUiState.ReadyToInstall
     var showChangelog by remember { mutableStateOf(false) }
+
+    val entryProgress = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(reduceMotion) {
+        if (reduceMotion) {
+            entryProgress.snapTo(1f)
+        } else {
+            entryProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+            )
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -87,7 +110,17 @@ fun UpdateReleaseBottomSheet(
             tonalElevation = 6.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp),
+                .padding(horizontal = 24.dp)
+                .graphicsLayer {
+                    val p = entryProgress.value
+                    alpha = p
+                    val s = 0.92f + 0.08f * p
+                    scaleX = s
+                    scaleY = s
+                }
+                .animateContentSize(
+                    animationSpec = if (reduceMotion) snap() else spring(stiffness = Spring.StiffnessMediumLow),
+                ),
         ) {
             if (isCompleted) {
                 // ───────────────────── 08 · Aggiornamento completato ─────────────────────

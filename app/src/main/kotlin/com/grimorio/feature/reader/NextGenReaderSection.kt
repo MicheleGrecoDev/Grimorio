@@ -15,9 +15,11 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,11 +67,22 @@ fun NextGenReaderSection(
         }
     }
     if (userPrefs.paperTint != PaperTint.OFF) {
+        val tintSliderState = remember {
+            SliderState(value = userPrefs.paperTintIntensity.coerceIn(0f, 1f), trackRange = 0f..1f)
+        }
+        LaunchedEffect(userPrefs.paperTintIntensity) {
+            if (kotlin.math.abs(tintSliderState.value - userPrefs.paperTintIntensity) > 0.01f) {
+                tintSliderState.value = userPrefs.paperTintIntensity.coerceIn(0f, 1f)
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Intensità", style = MaterialTheme.typography.bodyMedium)
             Slider(
-                value = userPrefs.paperTintIntensity,
-                onValueChange = { v -> onPrefsChange { it.copy(paperTintIntensity = v) } },
+                state = tintSliderState,
+                onValueChange = { v ->
+                    tintSliderState.value = v
+                    onPrefsChange { it.copy(paperTintIntensity = v) }
+                },
                 modifier = Modifier.weight(1f),
             )
         }

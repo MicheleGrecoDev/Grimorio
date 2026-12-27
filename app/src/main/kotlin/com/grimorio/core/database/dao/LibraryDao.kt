@@ -17,9 +17,8 @@ interface LibraryDao {
     @Transaction
     @Query(
         """
-        SELECT li.* FROM library_items AS li
-        WHERE $NOT_IN_HIDDEN_FOLDER
-        ORDER BY li.title COLLATE NOCASE ASC
+        SELECT * FROM library_items
+        ORDER BY title COLLATE NOCASE ASC
         """,
     )
     fun observeAllItemsWithProgress(): Flow<List<LibraryItemWithProgressRelation>>
@@ -29,7 +28,7 @@ interface LibraryDao {
         """
         SELECT li.* FROM library_items AS li
         INNER JOIN reading_progress AS rp ON rp.item_id = li.id
-        WHERE rp.status = 'READING' AND li.has_error = 0 AND $NOT_IN_HIDDEN_FOLDER
+        WHERE rp.status = 'READING' AND li.has_error = 0
         ORDER BY rp.last_read_timestamp DESC
         LIMIT :limit
         """,

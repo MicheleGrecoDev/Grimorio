@@ -6,7 +6,6 @@ import com.grimorio.core.model.BookFormat
 import com.grimorio.core.model.ReaderScaleType
 import com.grimorio.core.model.ReadingDirection
 import com.grimorio.core.model.ReadingStatus
-import com.grimorio.core.model.ScrapbookEntryType
 
 class GrimorioTypeConverters {
 
@@ -44,11 +43,4 @@ class GrimorioTypeConverters {
     @TypeConverter
     fun toReaderScaleType(value: String): ReaderScaleType =
         runCatching { ReaderScaleType.valueOf(value) }.getOrDefault(ReaderScaleType.FIT_WIDTH)
-
-    @TypeConverter
-    fun fromScrapbookEntryType(value: ScrapbookEntryType): String = value.name
-
-    @TypeConverter
-    fun toScrapbookEntryType(value: String): ScrapbookEntryType =
-        runCatching { ScrapbookEntryType.valueOf(value) }.getOrDefault(ScrapbookEntryType.FULL_PAGE)
 }

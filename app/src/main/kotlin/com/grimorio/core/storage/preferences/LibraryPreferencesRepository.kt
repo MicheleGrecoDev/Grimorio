@@ -47,8 +47,22 @@ class LibraryPreferencesRepository(
         try {
             resolver.takePersistableUriPermission(treeUri, rwFlags)
         } catch (_: SecurityException) {
-            // Fallback strictly if a read-only external provider refuses the WRITE bit
-            resolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            try {
+                // Fallback strictly if a read-only external provider refuses the WRITE bit
+                resolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (readEx: SecurityException) {
+                // Some OEM providers return a tree URI that is already persisted or only grant session access;
+                // verify whether we already hold persisted read permission before failing.
+                val alreadyPersisted = resolver.persistedUriPermissions.any {
+                    it.uri == treeUri && it.isReadPermission
+                }
+                if (!alreadyPersisted) {
+                    throw SecurityException(
+                        "Android non ha concesso il permesso permanente per questa cartella. Scegli una sottocartella dedicata (es. Grimorio) nella memoria interna o scheda SD.",
+                        readEx,
+                    )
+                }
+            }
         }
 
         // Release stale persisted permissions for previously selected folders
@@ -70,6 +84,13 @@ class LibraryPreferencesRepository(
     }
 
     suspend fun persistLibraryTreeUri(treeUri: Uri) = persistRootFolderUri(treeUri)
+
+    /** Verifies whether Android still holds a valid persisted READ permission for [treeUri]. */
+    fun hasValidReadPermission(treeUri: Uri): Boolean {
+        return context.contentResolver.persistedUriPermissions.any { perm ->
+            perm.uri == treeUri && perm.isReadPermission
+        }
+    }
 
     suspend fun hasWritePermissionForLibraryTree(): Boolean {
         val uriStr = getRootFolderUri() ?: return false

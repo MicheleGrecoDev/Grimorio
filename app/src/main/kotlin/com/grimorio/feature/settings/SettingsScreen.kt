@@ -1,7 +1,6 @@
 package com.grimorio.feature.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -35,19 +34,16 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -69,7 +65,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
@@ -108,9 +103,10 @@ import com.grimorio.core.preferences.PaperTint
 import com.grimorio.core.preferences.TapZonePreset
 import com.grimorio.core.preferences.ThemeMode
 import com.grimorio.core.preferences.UserPreferences
-import java.time.LocalDate
-import kotlin.math.roundToInt
+import com.grimorio.core.storage.saf.GrimorioOpenDocumentTreeContract
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private const val GLOBAL_READER_OVERRIDE_ID = "global"
 
@@ -122,15 +118,11 @@ private enum class ActiveSettingsModal {
     PAGE_SCALE,
     VISUAL_COMFORT,
     ERGONOMICS,
-    BACKUP,
 }
 
 @Composable
 fun SettingsRoute(
     onNavigateBack: () -> Unit,
-    onOpenProtectedShelf: () -> Unit = {},
-    onOpenWifiDrop: () -> Unit = {},
-    onOpenHistory: () -> Unit = {},
 ) {
     val container = LocalAppContainer.current
     val context = LocalContext.current
@@ -155,17 +147,8 @@ fun SettingsRoute(
         .collectAsStateWithLifecycle(initialValue = null)
 
     val rootFolderPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree(),
+        contract = GrimorioOpenDocumentTreeContract(),
         onResult = viewModel::onRootLibraryFolderChanged,
-    )
-
-    val exportBackupLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/zip"),
-        onResult = viewModel::exportBackupZip,
-    )
-    val importBackupLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-        onResult = viewModel::importBackupZip,
     )
 
     DisposableEffect(lifecycleOwner) {
@@ -214,15 +197,6 @@ fun SettingsRoute(
             )
         },
         onDismissUpdateSheet = viewModel::dismissUpdateSheet,
-        onExportBackupClick = {
-            exportBackupLauncher.launch("grimorio_backup_${LocalDate.now()}.zip")
-        },
-        onImportBackupClick = {
-            importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-        },
-        onOpenProtectedShelf = onOpenProtectedShelf,
-        onOpenWifiDrop = onOpenWifiDrop,
-        onOpenHistory = onOpenHistory,
         onSnackbarShown = viewModel::consumeSnackbar,
         onNavigateBack = onNavigateBack,
     )
@@ -241,11 +215,6 @@ fun SettingsScreen(
     onCancelUpdateDownload: () -> Unit,
     onAuthorizeOrInstallUpdate: () -> Unit,
     onDismissUpdateSheet: () -> Unit,
-    onExportBackupClick: () -> Unit = {},
-    onImportBackupClick: () -> Unit = {},
-    onOpenProtectedShelf: () -> Unit = {},
-    onOpenWifiDrop: () -> Unit = {},
-    onOpenHistory: () -> Unit = {},
     globalReadingDirection: ReadingDirection = ReadingDirection.RTL,
     globalScaleType: ReaderScaleType = ReaderScaleType.FIT_PAGE,
     onUpdateGlobalReaderDefaults: (ReadingDirection, ReaderScaleType) -> Unit = { _, _ -> },
@@ -306,7 +275,6 @@ fun SettingsScreen(
     val ergonomicsSubtitle = buildList {
         if (prefs.volumeKeysNavigation) add("Tasti volume")
         if (prefs.keepScreenOn) add("Schermo attivo")
-        if (prefs.shakeToSurprise) add("Scuoti attivo")
     }.ifEmpty { listOf("Controlli standard") }.joinToString(" · ")
 
     Scaffold(
@@ -328,7 +296,6 @@ fun SettingsScreen(
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            // Titolo Pagina: Grande "Impostazioni" bold in alto a sinistra
             Text(
                 text = "Impostazioni",
                 style = MaterialTheme.typography.headlineMedium,
@@ -375,41 +342,17 @@ fun SettingsScreen(
                 )
             }
 
-            // ───────────────────── GRUPPO 3: LIBRERIA & DATI (Preservazione) ─────────────────────
-            SettingsGroupColumn(header = "LIBRERIA E DATI") {
+            // ───────────────────── GRUPPO 3: LIBRERIA ─────────────────────
+            SettingsGroupColumn(header = "LIBRERIA") {
                 GrimorioSettingCard(
                     icon = GrimorioIcons.FolderOpen,
                     title = "Cartella libreria",
                     subtitle = readableRootFolderPath,
                     onClick = onChangeRootFolderClick,
                 )
-                GrimorioSettingCard(
-                    icon = GrimorioIcons.History,
-                    title = "Cronologia di lettura",
-                    subtitle = "Sessioni recenti e progressi registrati",
-                    onClick = onOpenHistory,
-                )
-                GrimorioSettingCard(
-                    icon = GrimorioIcons.Wifi,
-                    title = "Grimorio Wi-Fi Drop",
-                    subtitle = "Trasferimento libri via browser su rete locale",
-                    onClick = onOpenWifiDrop,
-                )
-                GrimorioSettingCard(
-                    icon = GrimorioIcons.Archive,
-                    title = "Backup e ripristino (.zip)",
-                    subtitle = if (updaterState.isBackupBusy) "Operazione backup in corso…" else "Esporta o importa progressi, metadati e ritagli",
-                    onClick = { activeModal = ActiveSettingsModal.BACKUP },
-                )
-                GrimorioSettingCard(
-                    icon = GrimorioIcons.Lock,
-                    title = "Scaffale protetto",
-                    subtitle = "Volumi riservati protetti da biometria",
-                    onClick = onOpenProtectedShelf,
-                )
             }
 
-            // ───────────────────── GRUPPO 4: ACCESSIBILITÀ (Preservazione) ─────────────────────
+            // ───────────────────── GRUPPO 4: ACCESSIBILITÀ ─────────────────────
             SettingsGroupColumn(header = "ACCESSIBILITÀ") {
                 GrimorioSettingCard(
                     icon = GrimorioIcons.Visibility,
@@ -543,22 +486,19 @@ fun SettingsScreen(
                 )
 
                 items.forEachIndexed { idx, (label, desc, selected) ->
-                    ListItem(
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        leadingContent = { RadioButton(selected = selected, onClick = null) },
-                        headlineContent = { Text(label, fontWeight = FontWeight.Bold) },
-                        supportingContent = { Text(desc) },
-                        modifier = Modifier
-                            .clip(GrimorioShapes.ListCard)
-                            .clickable {
-                                when (idx) {
-                                    0 -> onUpdate { it.copy(themeMode = ThemeMode.SYSTEM, amoledBlack = false) }
-                                    1 -> onUpdate { it.copy(themeMode = ThemeMode.LIGHT, amoledBlack = false) }
-                                    2 -> onUpdate { it.copy(themeMode = ThemeMode.DARK, amoledBlack = false) }
-                                    3 -> onUpdate { it.copy(themeMode = ThemeMode.DARK, amoledBlack = true) }
-                                }
-                                activeModal = null
-                            },
+                    SettingsOptionRow(
+                        title = label,
+                        subtitle = desc,
+                        selected = selected,
+                        onClick = {
+                            when (idx) {
+                                0 -> onUpdate { it.copy(themeMode = ThemeMode.SYSTEM, amoledBlack = false) }
+                                1 -> onUpdate { it.copy(themeMode = ThemeMode.LIGHT, amoledBlack = false) }
+                                2 -> onUpdate { it.copy(themeMode = ThemeMode.DARK, amoledBlack = false) }
+                                3 -> onUpdate { it.copy(themeMode = ThemeMode.DARK, amoledBlack = true) }
+                            }
+                            activeModal = null
+                        },
                     )
                 }
             }
@@ -569,23 +509,17 @@ fun SettingsScreen(
                 title = "Dimensione e leggibilità testo",
                 onDismiss = { activeModal = null },
             ) {
-                ListItem(
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    leadingContent = { RadioButton(selected = !prefs.accessibleFont, onClick = null) },
-                    headlineContent = { Text("Predefinita", fontWeight = FontWeight.Bold) },
-                    supportingContent = { Text("Tipografia standard Material 3 Expressive") },
-                    modifier = Modifier
-                        .clip(GrimorioShapes.ListCard)
-                        .clickable { onUpdate { it.copy(accessibleFont = false) } },
+                SettingsOptionRow(
+                    title = "Predefinita",
+                    subtitle = "Tipografia standard Material 3 Expressive",
+                    selected = !prefs.accessibleFont,
+                    onClick = { onUpdate { it.copy(accessibleFont = false) } },
                 )
-                ListItem(
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    leadingContent = { RadioButton(selected = prefs.accessibleFont, onClick = null) },
-                    headlineContent = { Text("Alta leggibilità (Atkinson Hyperlegible)", fontWeight = FontWeight.Bold) },
-                    supportingContent = { Text("Spaziatura maggiorata progettata dal Braille Institute") },
-                    modifier = Modifier
-                        .clip(GrimorioShapes.ListCard)
-                        .clickable { onUpdate { it.copy(accessibleFont = true) } },
+                SettingsOptionRow(
+                    title = "Alta leggibilità (Atkinson Hyperlegible)",
+                    subtitle = "Spaziatura maggiorata progettata dal Braille Institute",
+                    selected = prefs.accessibleFont,
+                    onClick = { onUpdate { it.copy(accessibleFont = true) } },
                 )
                 HorizontalDivider()
                 SwitchRow(
@@ -624,16 +558,11 @@ fun SettingsScreen(
                     Triple(ReadingDirection.VERTICAL_WEBTOON, "Webtoon", "Scorrimento verticale continuo senza interruzioni"),
                 )
                 dirs.forEach { (dir, label, desc) ->
-                    ListItem(
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        leadingContent = { RadioButton(selected = globalReadingDirection == dir, onClick = null) },
-                        headlineContent = { Text(label, fontWeight = FontWeight.Bold) },
-                        supportingContent = { Text(desc) },
-                        modifier = Modifier
-                            .clip(GrimorioShapes.ListCard)
-                            .clickable {
-                                onUpdateGlobalReaderDefaults(dir, globalScaleType)
-                            },
+                    SettingsOptionRow(
+                        title = label,
+                        subtitle = desc,
+                        selected = globalReadingDirection == dir,
+                        onClick = { onUpdateGlobalReaderDefaults(dir, globalScaleType) },
                     )
                 }
 
@@ -696,16 +625,11 @@ fun SettingsScreen(
                     Triple(ReaderScaleType.FIT_HEIGHT, "Adatta all'altezza", "Riempie l'altezza dello schermo"),
                 )
                 scales.forEach { (st, label, desc) ->
-                    ListItem(
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        leadingContent = { RadioButton(selected = globalScaleType == st, onClick = null) },
-                        headlineContent = { Text(label, fontWeight = FontWeight.Bold) },
-                        supportingContent = { Text(desc) },
-                        modifier = Modifier
-                            .clip(GrimorioShapes.ListCard)
-                            .clickable {
-                                onUpdateGlobalReaderDefaults(globalReadingDirection, st)
-                            },
+                    SettingsOptionRow(
+                        title = label,
+                        subtitle = desc,
+                        selected = globalScaleType == st,
+                        onClick = { onUpdateGlobalReaderDefaults(globalReadingDirection, st) },
                     )
                 }
 
@@ -738,14 +662,25 @@ fun SettingsScreen(
                 )
                 AnimatedVisibility(visible = prefs.nightDimmerEnabled) {
                     val percent = (prefs.nightDimmerLevel * 100).roundToInt()
+                    val dimmerSliderState = remember {
+                        SliderState(value = prefs.nightDimmerLevel.coerceIn(0.1f, 1f), trackRange = 0.1f..1f)
+                    }
+                    LaunchedEffect(prefs.nightDimmerLevel) {
+                        val clamped = prefs.nightDimmerLevel.coerceIn(0.1f, 1f)
+                        if (abs(dimmerSliderState.value - clamped) > 0.01f) {
+                            dimmerSliderState.value = clamped
+                        }
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Slider(
-                            value = prefs.nightDimmerLevel,
-                            onValueChange = { level -> onUpdate { it.copy(nightDimmerLevel = level) } },
-                            valueRange = 0.1f..1f,
+                            state = dimmerSliderState,
+                            onValueChange = { level ->
+                                dimmerSliderState.value = level
+                                onUpdate { it.copy(nightDimmerLevel = level) }
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .semantics {
@@ -789,55 +724,6 @@ fun SettingsScreen(
                     checked = prefs.keepScreenOn,
                     onCheckedChange = { checked -> onUpdate { it.copy(keepScreenOn = checked) } },
                 )
-                SwitchRow(
-                    title = "Scuoti per \"Sorprendimi\"",
-                    subtitle = "Estrae un volume casuale scuotendo il telefono nella Home",
-                    checked = prefs.shakeToSurprise,
-                    onCheckedChange = { checked -> onUpdate { it.copy(shakeToSurprise = checked) } },
-                )
-            }
-        }
-
-        ActiveSettingsModal.BACKUP -> {
-            SettingsSheetContainer(
-                title = "Backup e ripristino locale",
-                onDismiss = { activeModal = null },
-            ) {
-                Text(
-                    text = "Esporta o ripristina progressi di lettura, metadati modificati, copertine personalizzate, ordini di lettura, glossario e Scrapbook in un unico archivio .zip offline.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                Button(
-                    onClick = {
-                        activeModal = null
-                        onExportBackupClick()
-                    },
-                    enabled = !updaterState.isBackupBusy,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                ) {
-                    Icon(GrimorioIcons.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Esporta backup (.zip)", fontWeight = FontWeight.Bold)
-                }
-
-                FilledTonalButton(
-                    onClick = {
-                        activeModal = null
-                        onImportBackupClick()
-                    },
-                    enabled = !updaterState.isBackupBusy,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                ) {
-                    Text("Ripristina da backup (.zip)", fontWeight = FontWeight.Bold)
-                }
             }
         }
 
@@ -858,6 +744,44 @@ fun SettingsScreen(
 }
 
 // ───────────────────────────── Componenti Sezione & Sheet ─────────────────────────────
+
+@Composable
+private fun SettingsOptionRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = GrimorioShapes.ListCard,
+        color = if (selected) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            RadioButton(selected = selected, onClick = null)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun SettingsGroupColumn(

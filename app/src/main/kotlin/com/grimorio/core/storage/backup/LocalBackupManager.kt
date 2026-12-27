@@ -8,22 +8,17 @@ import com.grimorio.core.database.GrimorioDatabase
 import com.grimorio.core.database.dao.BackupDao
 import com.grimorio.core.database.dao.LibraryDao
 import com.grimorio.core.database.entity.BookmarkEntity
-import com.grimorio.core.database.entity.HiddenFolderEntity
 import com.grimorio.core.database.entity.LibraryItemEntity
 import com.grimorio.core.database.entity.PinnedReferenceEntity
 import com.grimorio.core.database.entity.ReaderSettingsOverrideEntity
 import com.grimorio.core.database.entity.ReadingHistoryEntity
-import com.grimorio.core.database.entity.ReadingOrderEntity
-import com.grimorio.core.database.entity.ReadingOrderItemCrossRef
 import com.grimorio.core.database.entity.ReadingProgressEntity
-import com.grimorio.core.database.entity.ScrapbookEntryEntity
 import com.grimorio.core.database.entity.SeriesNoteEntity
 import com.grimorio.core.model.BookCategory
 import com.grimorio.core.model.BookFormat
 import com.grimorio.core.model.ReaderScaleType
 import com.grimorio.core.model.ReadingDirection
 import com.grimorio.core.model.ReadingStatus
-import com.grimorio.core.model.ScrapbookEntryType
 import com.grimorio.core.preferences.AppPalette
 import com.grimorio.core.preferences.PaperTint
 import com.grimorio.core.preferences.TapZonePreset
@@ -123,32 +118,6 @@ data class BackupHistoryDto(
 )
 
 @Serializable
-data class BackupOrderDto(
-    val orderId: Long,
-    val name: String,
-    val description: String? = null,
-    val createdAt: Long,
-)
-
-@Serializable
-data class BackupOrderItemDto(
-    val orderId: Long,
-    val itemId: Long,
-    val positionIndex: Int,
-)
-
-@Serializable
-data class BackupScrapbookDto(
-    val itemId: Long,
-    val type: String,
-    val imageZipEntry: String? = null,
-    val quoteText: String? = null,
-    val pageIndex: Int,
-    val note: String? = null,
-    val createdAt: Long,
-)
-
-@Serializable
 data class BackupSeriesNoteDto(
     val seriesFolderPath: String,
     val title: String,
@@ -164,14 +133,8 @@ data class BackupPinDto(
 )
 
 @Serializable
-data class BackupHiddenFolderDto(
-    val folderPath: String,
-    val isLocked: Boolean = true,
-)
-
-@Serializable
 data class BackupManifestDto(
-    val formatVersion: Int = 1,
+    val formatVersion: Int = 2,
     val createdAtMillis: Long,
     val appVersionName: String,
     val preferences: BackupPreferencesDto,
@@ -180,12 +143,8 @@ data class BackupManifestDto(
     val readerOverrides: List<BackupReaderOverrideDto> = emptyList(),
     val bookmarks: List<BackupBookmarkDto> = emptyList(),
     val history: List<BackupHistoryDto> = emptyList(),
-    val orders: List<BackupOrderDto> = emptyList(),
-    val orderItems: List<BackupOrderItemDto> = emptyList(),
-    val scrapbook: List<BackupScrapbookDto> = emptyList(),
     val seriesNotes: List<BackupSeriesNoteDto> = emptyList(),
     val pins: List<BackupPinDto> = emptyList(),
-    val hiddenFolders: List<BackupHiddenFolderDto> = emptyList(),
 )
 
 data class BackupRestoreSummary(
@@ -196,9 +155,6 @@ data class BackupRestoreSummary(
 
 /**
  * 100% offline `.zip` backup and restore engine for Grimorio.
- *
- * Designed so backups restored either during Onboarding (before SAF folder selection) or from
- * Settings (after SAF folder scan) link seamlessly via `partialHash` without touching user files.
  */
 class LocalBackupManager(
     private val context: Context,
@@ -252,26 +208,6 @@ class LocalBackupManager(
                 )
             }
 
-            val scrapbookDtos = backupDao.getAllScrapbookEntriesRaw().map { sb ->
-                val imgFile = sb.imageCachePath?.let(::File)
-                val zipImg = if (imgFile != null && imgFile.exists()) {
-                    val zipPath = "scrapbook/${imgFile.name}"
-                    mediaToPack[zipPath] = imgFile
-                    zipPath
-                } else {
-                    null
-                }
-                BackupScrapbookDto(
-                    itemId = sb.itemId,
-                    type = sb.type.name,
-                    imageZipEntry = zipImg,
-                    quoteText = sb.quoteText,
-                    pageIndex = sb.pageIndex,
-                    note = sb.note,
-                    createdAt = sb.createdAt,
-                )
-            }
-
             val manifest = BackupManifestDto(
                 createdAtMillis = System.currentTimeMillis(),
                 appVersionName = BuildConfig.VERSION_NAME,
@@ -303,21 +239,11 @@ class LocalBackupManager(
                 history = backupDao.getAllReadingHistory().map {
                     BackupHistoryDto(it.itemId, it.timestamp, it.pagesReadInSession, it.durationMillis, it.lastPageReached)
                 },
-                orders = backupDao.getAllReadingOrders().map {
-                    BackupOrderDto(it.orderId, it.name, it.description, it.createdAt)
-                },
-                orderItems = backupDao.getAllReadingOrderCrossRefs().map {
-                    BackupOrderItemDto(it.orderId, it.itemId, it.positionIndex)
-                },
-                scrapbook = scrapbookDtos,
                 seriesNotes = backupDao.getAllSeriesNotes().map {
                     BackupSeriesNoteDto(it.seriesFolderPath, it.title, it.content, it.updatedAt)
                 },
                 pins = backupDao.getAllPinnedReferences().map {
                     BackupPinDto(it.itemId, it.pageIndex, it.label)
-                },
-                hiddenFolders = backupDao.getAllHiddenFolders().map {
-                    BackupHiddenFolderDto(it.folderPath, it.isLocked)
                 },
             )
 
@@ -346,7 +272,6 @@ class LocalBackupManager(
     suspend fun importBackupFromUri(sourceUri: Uri): Result<BackupRestoreSummary> = withContext(Dispatchers.IO) {
         runCatching {
             val coversDir = File(context.filesDir, "covers").apply { mkdirs() }
-            val scrapbookDir = File(context.filesDir, "scrapbook").apply { mkdirs() }
 
             var manifestJson: String? = null
             val restoredMediaPaths = HashMap<String, String>()
@@ -375,15 +300,6 @@ class LocalBackupManager(
                                         restoredMediaPaths[cleanName] = dest.absolutePath
                                     }
                                 }
-                                cleanName.startsWith("scrapbook/") -> {
-                                    val fileName = cleanName.substringAfterLast('/')
-                                        .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
-                                    if (fileName.isNotBlank()) {
-                                        val dest = File(scrapbookDir, fileName)
-                                        FileOutputStream(dest).use { zis.copyTo(it) }
-                                        restoredMediaPaths[cleanName] = dest.absolutePath
-                                    }
-                                }
                             }
                         }
                         zis.closeEntry()
@@ -396,10 +312,8 @@ class LocalBackupManager(
                 ?: throw IllegalArgumentException("Archivio .zip non valido: manifest.json di Grimorio assente")
             val manifest = decodeManifestJson(rawManifest)
 
-            // 1. Restore user preferences
             userPreferencesRepository.update { manifest.preferences.toDomain() }
 
-            // 2. Transactional database merge & ID remapping
             var restoredProgress = 0
             val idMap = HashMap<Long, Long>()
 
@@ -432,7 +346,6 @@ class LocalBackupManager(
                             )
                         }
                     } else {
-                        // Pre-SAF placeholder: DifferentialLibraryScanner automatically relinks it by partialHash!
                         val placeholderUri = "grimorio-backup://pending/${dto.id}/${dto.partialHash.ifBlank { dto.fileName }}"
                         val insertedId = backupDao.insertPendingLibraryItem(
                             LibraryItemEntity(
@@ -517,52 +430,6 @@ class LocalBackupManager(
                     }
                 }
 
-                val orderIdMap = HashMap<Long, Long>()
-                for (o in manifest.orders) {
-                    val existingOrderId = backupDao.findOrderIdByName(o.name)
-                    val targetOrderId = existingOrderId ?: backupDao.insertReadingOrder(
-                        ReadingOrderEntity(
-                            name = o.name,
-                            description = o.description,
-                            coverCachePath = null,
-                            createdAt = o.createdAt,
-                        ),
-                    )
-                    if (targetOrderId > 0L) {
-                        orderIdMap[o.orderId] = targetOrderId
-                    }
-                }
-
-                for (oi in manifest.orderItems) {
-                    val mappedOrder = orderIdMap[oi.orderId] ?: continue
-                    val mappedItem = idMap[oi.itemId] ?: continue
-                    backupDao.upsertOrderCrossRef(
-                        ReadingOrderItemCrossRef(
-                            orderId = mappedOrder,
-                            itemId = mappedItem,
-                            positionIndex = oi.positionIndex,
-                        ),
-                    )
-                }
-
-                for (sb in manifest.scrapbook) {
-                    val mappedId = idMap[sb.itemId] ?: continue
-                    if (backupDao.countScrapbookEntry(mappedId, sb.createdAt) == 0) {
-                        val imgPath = sb.imageZipEntry?.let { restoredMediaPaths[it] }
-                        backupDao.insertScrapbookEntry(
-                            ScrapbookEntryEntity(
-                                itemId = mappedId,
-                                type = parseEnumOrDefault(sb.type, ScrapbookEntryType.IMAGE_CROP),
-                                imageCachePath = imgPath,
-                                quoteText = sb.quoteText,
-                                pageIndex = sb.pageIndex,
-                                note = sb.note,
-                                createdAt = sb.createdAt,
-                            ),
-                        )
-                    }
-                }
-
                 for (note in manifest.seriesNotes) {
                     val existingNoteId = backupDao.findSeriesNoteId(note.seriesFolderPath, note.title) ?: 0L
                     backupDao.upsertSeriesNote(
@@ -586,21 +453,12 @@ class LocalBackupManager(
                         ),
                     )
                 }
-
-                for (hf in manifest.hiddenFolders) {
-                    backupDao.upsertHiddenFolder(
-                        HiddenFolderEntity(
-                            folderPath = hf.folderPath,
-                            isLocked = hf.isLocked,
-                        ),
-                    )
-                }
             }
 
             BackupRestoreSummary(
                 restoredItemsCount = idMap.size,
                 restoredProgressCount = restoredProgress,
-                restoredNotesAndClipsCount = manifest.seriesNotes.size + manifest.scrapbook.size,
+                restoredNotesAndClipsCount = manifest.seriesNotes.size,
             )
         }
     }

@@ -106,47 +106,54 @@ class DifferentialLibraryScanner(
                 val preferExternalCover = folderCoverPath?.takeIf { (docsPerFolder[doc.folderPath] ?: 0) == 1 }
 
                 val matchedByUri = existingByUri[doc.uriString]
-                if (matchedByUri != null) {
-                    retainedSnapshotIds.add(matchedByUri.id)
-                    val existingProgress = readingProgressDao.getProgress(matchedByUri.id)
-                    val missingTotalPages = (existingProgress?.totalPages ?: 0) <= 0
-                    val needsExternalUpgrade = !matchedByUri.isUserEdited &&
-                        preferExternalCover != null &&
-                        matchedByUri.coverCachePath != preferExternalCover
-                    val isUnchanged = matchedByUri.fileSize == doc.fileSize &&
-                        matchedByUri.lastModified == doc.lastModified &&
-                        !matchedByUri.hasError &&
-                        !needsExternalUpgrade &&
-                        !missingTotalPages &&
-                        coverCacheManager.isCoverCached(matchedByUri.coverCachePath)
+                try {
+                    if (matchedByUri != null) {
+                        retainedSnapshotIds.add(matchedByUri.id)
+                        val existingProgress = readingProgressDao.getProgress(matchedByUri.id)
+                        val missingTotalPages = (existingProgress?.totalPages ?: 0) <= 0
+                        val needsExternalUpgrade = !matchedByUri.isUserEdited &&
+                            preferExternalCover != null &&
+                            matchedByUri.coverCachePath != preferExternalCover
+                        val isUnchanged = matchedByUri.fileSize == doc.fileSize &&
+                            matchedByUri.lastModified == doc.lastModified &&
+                            !matchedByUri.hasError &&
+                            !needsExternalUpgrade &&
+                            !missingTotalPages &&
+                            coverCacheManager.isCoverCached(matchedByUri.coverCachePath)
 
-                    if (isUnchanged) {
-                        unchangedSkipped++
-                        return@forEachIndexed
-                    }
+                        if (isUnchanged) {
+                            unchangedSkipped++
+                            return@forEachIndexed
+                        }
 
-                    val hadError = processModifiedExistingDocument(
-                        doc = doc,
-                        existing = matchedByUri,
-                        fallbackFolderCoverPath = folderCoverPath,
-                        preferExternalCoverPath = preferExternalCover,
-                    )
-                    if (hadError) corruptedCount++
-                    updatedCount++
-                } else {
-                    val outcome = processNewOrMovedDocument(
-                        doc = doc,
-                        missingCandidatesByHash = missingCandidatesByHash,
-                        fallbackFolderCoverPath = folderCoverPath,
-                        preferExternalCoverPath = preferExternalCover,
-                    )
-                    if (outcome.hasError) corruptedCount++
-                    if (outcome.relinkedSnapshotId != null) {
-                        retainedSnapshotIds.add(outcome.relinkedSnapshotId)
-                        relinkedMovedCount++
+                        val hadError = processModifiedExistingDocument(
+                            doc = doc,
+                            existing = matchedByUri,
+                            fallbackFolderCoverPath = folderCoverPath,
+                            preferExternalCoverPath = preferExternalCover,
+                        )
+                        if (hadError) corruptedCount++
+                        updatedCount++
                     } else {
-                        insertedCount++
+                        val outcome = processNewOrMovedDocument(
+                            doc = doc,
+                            missingCandidatesByHash = missingCandidatesByHash,
+                            fallbackFolderCoverPath = folderCoverPath,
+                            preferExternalCoverPath = preferExternalCover,
+                        )
+                        if (outcome.hasError) corruptedCount++
+                        if (outcome.relinkedSnapshotId != null) {
+                            retainedSnapshotIds.add(outcome.relinkedSnapshotId)
+                            relinkedMovedCount++
+                        } else {
+                            insertedCount++
+                        }
                     }
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    // Isolate individual file failures so one unreadable/corrupt file never aborts the whole scan
+                    corruptedCount++
                 }
             }
 

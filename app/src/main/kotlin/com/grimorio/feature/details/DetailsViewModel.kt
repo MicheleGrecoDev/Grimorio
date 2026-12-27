@@ -2,16 +2,15 @@ package com.grimorio.feature.details
 
 import android.content.Context
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.grimorio.core.database.dao.BookmarkDao
 import com.grimorio.core.database.dao.LibraryDao
 import com.grimorio.core.database.dao.ReadingHistoryDao
 import com.grimorio.core.database.dao.ReadingProgressDao
-import com.grimorio.core.database.dao.ScrapbookDao
 import com.grimorio.core.database.entity.ReadingProgressEntity
 import com.grimorio.core.database.entity.ReadingSpeedStat
-import com.grimorio.core.database.entity.ScrapbookEntryEntity
 import com.grimorio.core.database.mapper.toDomain
 import com.grimorio.core.model.BookCategory
 import com.grimorio.core.model.Bookmark
@@ -31,17 +30,14 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
+@Immutable
 data class DetailsUiState(
     val isLoading: Boolean = true,
     val item: LibraryItem? = null,
     val bookmarks: List<Bookmark> = emptyList(),
-    val scrapbookEntries: List<ScrapbookEntryEntity> = emptyList(),
-    /** Always-ready counter such as `Pagina 12 di 180` or `Pagina 1 di 180`. */
     val pageCounterLabel: String = "Calcolo pagine…",
-    /** Elapsed reading time and/or estimated remaining reading time. */
     val readingTimeLabel: String = "Calcolo stima…",
     val isSavingEdits: Boolean = false,
     val feedbackMessage: String? = null,
@@ -54,7 +50,6 @@ class DetailsViewModel(
     private val readingProgressDao: ReadingProgressDao,
     private val bookmarkDao: BookmarkDao,
     private val readingHistoryDao: ReadingHistoryDao,
-    private val scrapbookDao: ScrapbookDao,
     private val coverCacheManager: CoverCacheManager,
     private val engineFactory: ReaderEngineFactory,
 ) : ViewModel() {
@@ -70,13 +65,12 @@ class DetailsViewModel(
             combine(
                 libraryDao.observeItemWithProgressById(itemId).map { it?.toDomain() },
                 bookmarkDao.observeBookmarksForItem(itemId).map { list -> list.map { it.toDomain() } },
-                scrapbookDao.observeForItem(itemId),
                 combine(
                     readingHistoryDao.observeReadingSpeed(),
                     readingHistoryDao.observeTotalDurationForItem(itemId),
                 ) { speed, elapsed -> speed to elapsed },
                 combine(savingFlag, feedbackMessage) { s, m -> s to m },
-            ) { item, bookmarks, scrapbook, (speedStat, elapsedMillis), (isSaving, message) ->
+            ) { item, bookmarks, (speedStat, elapsedMillis), (isSaving, message) ->
                 if (item != null && (item.progress?.totalPages ?: 0) <= 0) {
                     ensureTotalPagesPopulated(item)
                 }
@@ -85,7 +79,6 @@ class DetailsViewModel(
                     isLoading = false,
                     item = item,
                     bookmarks = bookmarks,
-                    scrapbookEntries = scrapbook,
                     pageCounterLabel = buildPageCounterLabel(item),
                     readingTimeLabel = buildReadingTimeLabel(item, elapsedMillis, speedStat),
                     isSavingEdits = isSaving,
@@ -105,10 +98,6 @@ class DetailsViewModel(
         }
     }
 
-    /**
-     * On-demand SAF `openFileDescriptor` check so `Pagina X di Y` and reading time estimate
-     * are populated immediately even for EPUBs or volumes scanned before page-count seeding.
-     */
     private fun ensureTotalPagesPopulated(item: LibraryItem) {
         if (!inspectedPageCountIds.add(item.id)) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -141,19 +130,6 @@ class DetailsViewModel(
                 )
             } else if (existing.totalPages <= 0) {
                 readingProgressDao.upsertProgress(existing.copy(totalPages = detectedPages))
-            }
-        }
-    }
-
-    fun toggleCompletedStatus() {
-        val item = uiState.value.item ?: return
-        viewModelScope.launch {
-            if (item.readingStatus == ReadingStatus.COMPLETED) {
-                readingProgressDao.markUnread(item.id)
-                feedbackMessage.value = "Segnato come da leggere"
-            } else {
-                readingProgressDao.markCompleted(item.id)
-                feedbackMessage.value = "Segnato come letto"
             }
         }
     }
@@ -210,18 +186,6 @@ class DetailsViewModel(
         }
     }
 
-    fun clearItemHistory(resetProgress: Boolean) {
-        val item = uiState.value.item ?: return
-        viewModelScope.launch {
-            readingHistoryDao.deleteItemHistory(item.id, resetProgress)
-            feedbackMessage.value = if (resetProgress) {
-                "Cronologia e avanzamento azzerati"
-            } else {
-                "Rimosso dalla cronologia"
-            }
-        }
-    }
-
     fun deleteBookmark(bookmarkId: Long) {
         viewModelScope.launch {
             bookmarkDao.deleteBookmarkById(bookmarkId)
@@ -244,7 +208,7 @@ class DetailsViewModel(
             total > 0 ->
                 "Pagina 1 di $total (Da iniziare)"
             item.readingStatus == ReadingStatus.COMPLETED ->
-                "Completato"
+                "Terminato"
             else ->
                 "Pronto alla lettura"
         }
@@ -263,7 +227,7 @@ class DetailsViewModel(
         }
 
         if (item.readingStatus == ReadingStatus.COMPLETED) {
-            return if (elapsedPart != null) "$elapsedPart • Completato ✓" else "Lettura completata ✓"
+            return if (elapsedPart != null) "$elapsedPart • Terminato ✓" else "Lettura terminata ✓"
         }
 
         val progress = item.progress
@@ -275,7 +239,7 @@ class DetailsViewModel(
         val pagesReadSoFar = if (item.readingStatus == ReadingStatus.UNREAD) 0 else (progress?.currentPage ?: 0) + 1
         val remainingPages = (totalPages - pagesReadSoFar).coerceAtLeast(0)
         if (remainingPages == 0) {
-            return if (elapsedPart != null) "$elapsedPart • Completato ✓" else "Lettura completata ✓"
+            return if (elapsedPart != null) "$elapsedPart • Terminato ✓" else "Lettura terminata ✓"
         }
 
         val hasLocalSpeed = speedStat.totalDurationMillis >= 30_000L && speedStat.totalPages >= 3
@@ -291,7 +255,7 @@ class DetailsViewModel(
 
         val estMillis = ((remainingPages / pagesPerHour) * 3_600_000.0).toLong().coerceAtLeast(60_000L)
         val remainingPart = if (item.readingStatus == ReadingStatus.UNREAD) {
-            "Stima lettura: ~${formatDurationShort(estMillis)} (${pagesPerHour.roundToInt()} pag/ora)"
+            "Stima: ~${formatDurationShort(estMillis)} (${pagesPerHour.roundToInt()} pag/ora)"
         } else {
             "~${formatDurationShort(estMillis)} rimanenti"
         }

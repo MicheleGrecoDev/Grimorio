@@ -3,6 +3,7 @@ package com.grimorio.feature.onboarding
 import com.grimorio.app.ui.icons.GrimorioIcons
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.grimorio.core.storage.saf.GrimorioOpenDocumentTreeContract
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -71,7 +72,7 @@ fun OnboardingRoute(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree(),
+        contract = GrimorioOpenDocumentTreeContract(),
         onResult = viewModel::onFolderSelected,
     )
 

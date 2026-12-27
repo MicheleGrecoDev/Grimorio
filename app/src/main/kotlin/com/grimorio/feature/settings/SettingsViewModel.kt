@@ -2,6 +2,7 @@ package com.grimorio.feature.settings
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.grimorio.core.model.util.SafPathFormatter
@@ -34,6 +35,7 @@ sealed interface ApkDownloadUiState {
     data class Error(val message: String) : ApkDownloadUiState
 }
 
+@Immutable
 data class UpdaterUiState(
     val isChecking: Boolean = false,
     val isBackupBusy: Boolean = false,

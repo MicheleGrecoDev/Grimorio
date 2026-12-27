@@ -3,7 +3,7 @@ package com.grimorio.app
 import android.graphics.Color
 import android.os.Bundle
 import android.view.KeyEvent
-import androidx.fragment.app.FragmentActivity
+import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -24,7 +24,7 @@ import com.grimorio.app.navigation.GrimorioNavHost
 import com.grimorio.app.ui.theme.GrimorioExpressiveTheme
 import com.grimorio.app.ui.theme.resolveDarkTheme
 
-class MainActivity : FragmentActivity() {
+class MainActivity : ComponentActivity() {
 
     private val appContainer: AppContainer
         get() = (application as GrimorioApplication).container

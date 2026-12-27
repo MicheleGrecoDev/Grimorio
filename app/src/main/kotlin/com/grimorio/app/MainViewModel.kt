@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.grimorio.core.preferences.UserPreferencesRepository
 import com.grimorio.core.storage.preferences.LibraryPreferencesRepository
 import com.grimorio.core.storage.sync.LibrarySyncScheduler
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,8 +27,8 @@ class MainViewModel(
     val startupState: StateFlow<AppStartupState> = _startupState.asStateFlow()
 
     init {
-        viewModelScope.launch {
-            // Lo splash resta visibile finché il tema salvato non è caricato: niente lampo di colori sbagliati.
+        viewModelScope.launch(Dispatchers.IO) {
+            // Tutto l'I/O iniziale (DataStore + SAF URI check) gira fuori dal Main Thread
             userPreferencesRepository.awaitLoaded()
             val savedTreeUri = preferencesRepository.libraryTreeUriFlow.first()
             val hasLibrary = !savedTreeUri.isNullOrBlank()

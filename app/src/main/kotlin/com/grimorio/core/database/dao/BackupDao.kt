@@ -6,20 +6,15 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Upsert
 import com.grimorio.core.database.entity.BookmarkEntity
-import com.grimorio.core.database.entity.HiddenFolderEntity
 import com.grimorio.core.database.entity.LibraryItemEntity
 import com.grimorio.core.database.entity.PinnedReferenceEntity
 import com.grimorio.core.database.entity.ReaderSettingsOverrideEntity
 import com.grimorio.core.database.entity.ReadingHistoryEntity
-import com.grimorio.core.database.entity.ReadingOrderEntity
-import com.grimorio.core.database.entity.ReadingOrderItemCrossRef
 import com.grimorio.core.database.entity.ReadingProgressEntity
-import com.grimorio.core.database.entity.ScrapbookEntryEntity
 import com.grimorio.core.database.entity.SeriesNoteEntity
 
 /**
- * Bulk export & idempotent restore queries spanning all 11 Grimorio Room tables
- * (including protected/hidden folders so a backup never omits protected volumes).
+ * Bulk export & idempotent restore queries spanning the active Grimorio Room tables.
  */
 @Dao
 interface BackupDao {
@@ -39,23 +34,11 @@ interface BackupDao {
     @Query("SELECT * FROM reading_history ORDER BY id ASC")
     suspend fun getAllReadingHistory(): List<ReadingHistoryEntity>
 
-    @Query("SELECT * FROM reading_orders ORDER BY order_id ASC")
-    suspend fun getAllReadingOrders(): List<ReadingOrderEntity>
-
-    @Query("SELECT * FROM reading_order_items ORDER BY order_id ASC, position_index ASC")
-    suspend fun getAllReadingOrderCrossRefs(): List<ReadingOrderItemCrossRef>
-
-    @Query("SELECT * FROM scrapbook_entries ORDER BY id ASC")
-    suspend fun getAllScrapbookEntriesRaw(): List<ScrapbookEntryEntity>
-
     @Query("SELECT * FROM series_notes ORDER BY id ASC")
     suspend fun getAllSeriesNotes(): List<SeriesNoteEntity>
 
     @Query("SELECT * FROM pinned_references ORDER BY id ASC")
     suspend fun getAllPinnedReferences(): List<PinnedReferenceEntity>
-
-    @Query("SELECT * FROM hidden_folders ORDER BY folder_path ASC")
-    suspend fun getAllHiddenFolders(): List<HiddenFolderEntity>
 
     // ---- Restore Helpers ----
 
@@ -80,21 +63,6 @@ interface BackupDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertHistorySession(entity: ReadingHistoryEntity): Long
 
-    @Query("SELECT order_id FROM reading_orders WHERE name = :name LIMIT 1")
-    suspend fun findOrderIdByName(name: String): Long?
-
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertReadingOrder(entity: ReadingOrderEntity): Long
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertOrderCrossRef(entity: ReadingOrderItemCrossRef)
-
-    @Query("SELECT COUNT(*) FROM scrapbook_entries WHERE item_id = :itemId AND created_at = :createdAt")
-    suspend fun countScrapbookEntry(itemId: Long, createdAt: Long): Int
-
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertScrapbookEntry(entity: ScrapbookEntryEntity): Long
-
     @Query("SELECT id FROM series_notes WHERE series_folder_path = :folderPath AND title = :title LIMIT 1")
     suspend fun findSeriesNoteId(folderPath: String, title: String): Long?
 
@@ -103,7 +71,4 @@ interface BackupDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPinnedReference(entity: PinnedReferenceEntity): Long
-
-    @Upsert
-    suspend fun upsertHiddenFolder(entity: HiddenFolderEntity)
 }

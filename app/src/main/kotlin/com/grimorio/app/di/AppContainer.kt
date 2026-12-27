@@ -8,9 +8,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
 import androidx.room.RoomDatabase
-import androidx.work.ListenableWorker
-import androidx.work.WorkerFactory
-import androidx.work.WorkerParameters
 import com.grimorio.core.database.GrimorioDatabase
 import com.grimorio.core.database.migration.GrimorioMigrations
 import com.grimorio.core.metadata.ComicInfoXmlParser
@@ -20,19 +17,14 @@ import com.grimorio.core.metadata.PdfMetadataExtractor
 import com.grimorio.core.metadata.SmartFilenameParser
 import com.grimorio.core.model.BookFormat
 import com.grimorio.core.preferences.UserPreferencesRepository
-import com.grimorio.core.updater.GitHubUpdaterRepository
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import com.grimorio.core.storage.backup.LocalBackupManager
 import com.grimorio.core.storage.cover.CoverCacheManager
 import com.grimorio.core.storage.hash.PartialFileHasher
 import com.grimorio.core.storage.preferences.LibraryPreferencesRepository
 import com.grimorio.core.storage.saf.SafFastScanner
-import com.grimorio.core.storage.scrapbook.ScrapbookStorageManager
 import com.grimorio.core.storage.sync.DifferentialLibraryScanner
 import com.grimorio.core.storage.sync.LibrarySyncScheduler
-import com.grimorio.core.storage.sync.LibrarySyncWorker
+import com.grimorio.core.updater.GitHubUpdaterRepository
 import com.grimorio.engine.api.DefaultReaderEngineFactory
 import com.grimorio.engine.api.ReaderEngine
 import com.grimorio.engine.api.ReaderEngineFactory
@@ -41,14 +33,19 @@ import com.grimorio.engine.comic.ComicReaderEngine
 import com.grimorio.engine.ebook.EpubReaderEngine
 import com.grimorio.engine.pdf.PdfReaderEngine
 import com.grimorio.feature.reader.VolumeKeyNavigationController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 /**
- * Zero-overhead, reflection-free Dependency Injection container replacing Dagger/Hilt.
- * Eliminates multi-pass KSP + Javac + ASM bytecode rewriting while preserving clean singletons.
+ * Zero-overhead, reflection-free Dependency Injection container.
+ * Every heavy singleton (Room, DataStore, SAF scanner, Engines) is initialized lazily on demand.
  */
 class AppContainer(context: Context) {
 
     private val appContext: Context = context.applicationContext
+
+    val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val database: GrimorioDatabase by lazy {
         Room.databaseBuilder(
@@ -66,16 +63,13 @@ class AppContainer(context: Context) {
     val readerSettingsOverrideDao get() = database.readerSettingsOverrideDao()
     val bookmarkDao get() = database.bookmarkDao()
     val readingHistoryDao get() = database.readingHistoryDao()
-    val readingOrderDao get() = database.readingOrderDao()
-    val scrapbookDao get() = database.scrapbookDao()
     val seriesNoteDao get() = database.seriesNoteDao()
     val pinnedReferenceDao get() = database.pinnedReferenceDao()
-    val hiddenFolderDao get() = database.hiddenFolderDao()
-    val smartShelfDao get() = database.smartShelfDao()
     val backupDao get() = database.backupDao()
 
     private val preferencesDataStore: DataStore<Preferences> by lazy {
         PreferenceDataStoreFactory.create(
+            scope = applicationScope,
             produceFile = { appContext.preferencesDataStoreFile("grimorio_library_prefs") },
         )
     }
@@ -84,12 +78,10 @@ class AppContainer(context: Context) {
         LibraryPreferencesRepository(appContext, preferencesDataStore)
     }
 
-    val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-
-    /** Preferenze utente (tema, accessibilità): DataStore dedicato, esposto come StateFlow. */
     val userPreferencesRepository: UserPreferencesRepository by lazy {
         UserPreferencesRepository(
             dataStore = PreferenceDataStoreFactory.create(
+                scope = applicationScope,
                 produceFile = { appContext.preferencesDataStoreFile("grimorio_user_prefs") },
             ),
             scope = applicationScope,
@@ -107,7 +99,6 @@ class AppContainer(context: Context) {
     val safFastScanner by lazy { SafFastScanner(appContext) }
     val partialFileHasher by lazy { PartialFileHasher() }
     val coverCacheManager by lazy { CoverCacheManager(appContext, epubOpfParser) }
-    val scrapbookStorageManager by lazy { ScrapbookStorageManager(appContext) }
 
     val differentialLibraryScanner: DifferentialLibraryScanner by lazy {
         DifferentialLibraryScanner(
@@ -162,24 +153,6 @@ class AppContainer(context: Context) {
 
     /** On-demand GitHub Releases updater (never invoked automatically). */
     val gitHubUpdaterRepository by lazy { GitHubUpdaterRepository(appContext) }
-
-    val workerFactory: WorkerFactory by lazy {
-        object : WorkerFactory() {
-            override fun createWorker(
-                appContext: Context,
-                workerClassName: String,
-                workerParameters: WorkerParameters,
-            ): ListenableWorker? = when (workerClassName) {
-                LibrarySyncWorker::class.java.name -> LibrarySyncWorker(
-                    appContext = appContext,
-                    workerParams = workerParameters,
-                    preferencesRepository = preferencesRepository,
-                    differentialLibraryScanner = differentialLibraryScanner,
-                )
-                else -> null
-            }
-        }
-    }
 }
 
 val LocalAppContainer = staticCompositionLocalOf<AppContainer> {

@@ -1,5 +1,8 @@
 package com.grimorio.core.model
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class LibraryItem(
     val id: Long,
     val uri: String,
@@ -58,6 +61,7 @@ data class LibraryItem(
     }
 }
 
+@Immutable
 data class LibraryFolderGroup(
     val folderPath: String,
     val displayName: String,

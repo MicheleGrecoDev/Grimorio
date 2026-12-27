@@ -1,20 +1,30 @@
 package com.grimorio.feature.library
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,26 +52,18 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -74,7 +76,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -89,6 +90,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.size.Size
 import com.grimorio.app.R
 import com.grimorio.app.di.LocalAppContainer
 import com.grimorio.app.ui.components.GrimorioOverlineLabel
@@ -101,16 +104,15 @@ import com.grimorio.app.ui.components.formatTwoDigitVolume
 import com.grimorio.app.ui.icons.GrimorioIcons
 import com.grimorio.app.ui.theme.GrimorioShapes
 import com.grimorio.app.ui.theme.GrimorioTheme
+import com.grimorio.app.ui.theme.LocalReduceMotion
 import com.grimorio.app.ui.theme.LocalUserPreferences
 import com.grimorio.app.ui.theme.rememberBoundsTransform
 import com.grimorio.core.model.BookCategory
-import com.grimorio.core.model.CategoryFilter
 import com.grimorio.core.model.LibraryFolderGroup
 import com.grimorio.core.model.LibraryItem
-import com.grimorio.core.model.LibrarySortOption
-import com.grimorio.core.model.LibraryViewMode
 import com.grimorio.core.model.ReadingStatus
 import com.grimorio.core.model.util.NaturalSortComparator
+import com.grimorio.core.storage.saf.GrimorioOpenDocumentTreeContract
 import com.grimorio.feature.settings.SettingsViewModel
 import com.grimorio.feature.settings.UpdateReleaseBottomSheet
 import com.grimorio.feature.settings.UpdaterUiState
@@ -122,23 +124,15 @@ fun LibraryRoute(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onOpenDetails: (itemId: Long, origin: String) -> Unit,
-    onOpenReaderDirect: (itemId: Long) -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenHistory: () -> Unit,
-    onOpenOrders: () -> Unit,
-    onOpenCollections: (Int) -> Unit = {},
-    onOpenWifiDrop: () -> Unit = {},
-    onOpenProtectedShelf: () -> Unit,
 ) {
     val container = LocalAppContainer.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val extras = rememberHomeExtras()
 
     val viewModel: LibraryViewModel = viewModel {
         LibraryViewModel(
             libraryDao = container.libraryDao,
-            preferencesRepository = container.preferencesRepository,
             syncScheduler = container.syncScheduler,
             coverCacheManager = container.coverCacheManager,
         )
@@ -155,10 +149,18 @@ fun LibraryRoute(
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val updaterState by updaterViewModel.updaterState.collectAsStateWithLifecycle()
+    val readableRootFolderPath by updaterViewModel.readableRootFolderPath.collectAsStateWithLifecycle()
 
+    val rootFolderPickerLauncher = rememberLauncherForActivityResult(
+        contract = GrimorioOpenDocumentTreeContract(),
+        onResult = updaterViewModel::onRootLibraryFolderChanged,
+    )
+
+    // Rilevamento automatico all'arrivo in Home e ripresa installazione APK se autorizzato
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                container.syncScheduler.enqueueImmediateSync(replaceExisting = false)
                 updaterViewModel.retryInstallIfPermitted(
                     onLaunchIntent = { intent -> runCatching { context.startActivity(intent) } },
                     autoOnly = true,
@@ -176,29 +178,16 @@ fun LibraryRoute(
     LibraryScreen(
         uiState = uiState,
         updaterState = updaterState,
+        readableRootFolderPath = readableRootFolderPath,
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope,
         onOpenDetails = onOpenDetails,
-        onOpenReaderDirect = onOpenReaderDirect,
-        onViewModeChange = viewModel::setViewMode,
         onOpenFolder = viewModel::openFolder,
         onCloseFolder = viewModel::closeSelectedFolder,
-        onCategoryFilterChange = viewModel::setCategoryFilter,
-        onSortOptionChange = viewModel::setSortOption,
-        onToggleSearch = viewModel::toggleSearch,
-        onSearchQueryChange = viewModel::updateSearchQuery,
-        onRescanClick = viewModel::triggerManualRescan,
+        onPickLibraryFolder = { rootFolderPickerLauncher.launch(null) },
         onCheckUpdatesClick = updaterViewModel::checkForUpdates,
         onUpdaterSnackbarShown = updaterViewModel::consumeSnackbar,
         onOpenSettings = onOpenSettings,
-        onOpenHistory = onOpenHistory,
-        onOpenOrders = onOpenOrders,
-        onOpenCollections = onOpenCollections,
-        onOpenWifiDrop = onOpenWifiDrop,
-        onOpenProtectedShelf = onOpenProtectedShelf,
-        onOpenSurprise = extras::openSurprise,
-        onTitleLongPress = onOpenProtectedShelf,
-        topExtras = { SmartShelvesBar(extras, onOpenDetails) },
     )
 
     val pendingUpdate = updaterState.availableUpdate
@@ -219,46 +208,26 @@ fun LibraryRoute(
             onDismiss = updaterViewModel::dismissUpdateSheet,
         )
     }
-
-    SurpriseHost(extras, onStartReading = onOpenReaderDirect)
 }
 
-@OptIn(
-    ExperimentalMaterial3Api::class,
-    ExperimentalSharedTransitionApi::class,
-)
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun LibraryScreen(
     uiState: LibraryUiState,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onOpenDetails: (itemId: Long, origin: String) -> Unit,
-    onOpenReaderDirect: (itemId: Long) -> Unit,
-    onViewModeChange: (LibraryViewMode) -> Unit,
     onOpenFolder: (String) -> Unit,
     onCloseFolder: () -> Unit,
-    onCategoryFilterChange: (CategoryFilter) -> Unit,
-    onSortOptionChange: (LibrarySortOption) -> Unit,
-    onToggleSearch: () -> Unit,
-    onSearchQueryChange: (String) -> Unit,
-    onRescanClick: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenHistory: () -> Unit,
     updaterState: UpdaterUiState = UpdaterUiState(),
+    readableRootFolderPath: String = "",
+    onPickLibraryFolder: () -> Unit = {},
     onCheckUpdatesClick: () -> Unit = {},
     onUpdaterSnackbarShown: () -> Unit = {},
-    onOpenOrders: () -> Unit = {},
-    onOpenCollections: (Int) -> Unit = {},
-    onOpenWifiDrop: () -> Unit = {},
-    onOpenProtectedShelf: () -> Unit = {},
-    onOpenSurprise: () -> Unit = {},
-    onTitleLongPress: () -> Unit = {},
-    topExtras: @Composable () -> Unit = {},
-    extraActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
 ) {
+    val reduceMotion = LocalReduceMotion.current
     val snackbarHostState = remember { SnackbarHostState() }
-    var showSortSheet by remember { mutableStateOf(false) }
-    var showSmartShelves by rememberSaveable { mutableStateOf(false) }
     var activeSeriesCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(updaterState.snackbarMessage) {
@@ -267,75 +236,98 @@ fun LibraryScreen(
         onUpdaterSnackbarShown()
     }
 
-    val selectedFolderPath = uiState.selectedFolderPath
-    if (selectedFolderPath != null) {
-        val group = remember(uiState.folderGroups, selectedFolderPath) {
-            uiState.folderGroups.firstOrNull { it.folderPath == selectedFolderPath }
-        }
-        val effectiveCategory = remember(activeSeriesCategoryName, group) {
-            activeSeriesCategoryName
-                ?.let { name -> BookCategory.entries.firstOrNull { it.name == name } }
-                ?: group?.dominantCategory
-                ?: BookCategory.COMIC
-        }
-
-        SeriesFolderDetailScreen(
-            folderPath = selectedFolderPath,
-            folderGroup = group,
-            fallbackItems = uiState.visibleItems,
-            sectionCategory = effectiveCategory,
-            onNavigateBack = {
-                activeSeriesCategoryName = null
-                onCloseFolder()
-            },
-            onOpenDetails = { itemId -> onOpenDetails(itemId, "grid") },
-        )
-        return
-    }
-
-    // ───────────────────────────── 01 · HOME (Grimorio / Home) ─────────────────────────────
-
-    val singleBooks = remember(uiState.visibleItems) {
-        uiState.visibleItems.filter { it.category == BookCategory.BOOK }
-    }
-
-    val comicSeriesGroups = remember(uiState.folderGroups) {
-        uiState.folderGroups.mapNotNull { group ->
-            val comicItems = group.items.filter { it.category == BookCategory.COMIC }
-            when {
-                group.dominantCategory == BookCategory.COMIC -> group
-                comicItems.isNotEmpty() -> group.copy(
-                    itemCount = comicItems.size,
-                    items = comicItems,
-                    dominantCategory = BookCategory.COMIC,
-                )
-                else -> null
+    // Transizione fluida Material 3 Expressive tra 01 · Home e 05/06 · Cartella Serie
+    AnimatedContent(
+        targetState = uiState.selectedFolderPath,
+        transitionSpec = {
+            if (reduceMotion) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else if (targetState != null) {
+                (slideInHorizontally(
+                    initialOffsetX = { it / 4 },
+                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                ) + fadeIn(tween(260, easing = FastOutSlowInEasing))) togetherWith
+                    (slideOutHorizontally(
+                        targetOffsetX = { -it / 6 },
+                        animationSpec = tween(280, easing = FastOutSlowInEasing),
+                    ) + fadeOut(tween(200, easing = FastOutSlowInEasing)))
+            } else {
+                (slideInHorizontally(
+                    initialOffsetX = { -it / 6 },
+                    animationSpec = tween(300, easing = FastOutSlowInEasing),
+                ) + fadeIn(tween(240, easing = FastOutSlowInEasing))) togetherWith
+                    (slideOutHorizontally(
+                        targetOffsetX = { it / 4 },
+                        animationSpec = tween(280, easing = FastOutSlowInEasing),
+                    ) + fadeOut(tween(200, easing = FastOutSlowInEasing)))
             }
-        }
-    }
-
-    val mangaSeriesGroups = remember(uiState.folderGroups) {
-        uiState.folderGroups.mapNotNull { group ->
-            val mangaItems = group.items.filter { it.category == BookCategory.MANGA }
-            when {
-                group.dominantCategory == BookCategory.MANGA -> group
-                mangaItems.isNotEmpty() -> group.copy(
-                    itemCount = mangaItems.size,
-                    items = mangaItems,
-                    dominantCategory = BookCategory.MANGA,
-                )
-                else -> null
+        },
+        label = "home_series_transition",
+    ) { selectedFolderPath ->
+        if (selectedFolderPath != null) {
+            val group = remember(uiState.folderGroups, selectedFolderPath) {
+                uiState.folderGroups.firstOrNull { it.folderPath == selectedFolderPath }
             }
-        }
-    }
+            val effectiveCategory = remember(activeSeriesCategoryName, group) {
+                activeSeriesCategoryName
+                    ?.let { name -> BookCategory.entries.firstOrNull { it.name == name } }
+                    ?: group?.dominantCategory
+                    ?: BookCategory.COMIC
+            }
 
-    val heroItems = remember(uiState.continueReading, uiState.visibleItems) {
-        if (uiState.continueReading.isNotEmpty()) {
-            uiState.continueReading
+            SeriesFolderDetailScreen(
+                folderPath = selectedFolderPath,
+                folderGroup = group,
+                fallbackItems = uiState.visibleItems,
+                sectionCategory = effectiveCategory,
+                onNavigateBack = {
+                    activeSeriesCategoryName = null
+                    onCloseFolder()
+                },
+                onOpenDetails = { itemId -> onOpenDetails(itemId, "grid") },
+            )
         } else {
-            uiState.visibleItems.take(1)
+            HomeMainContent(
+                uiState = uiState,
+                updaterState = updaterState,
+                readableRootFolderPath = readableRootFolderPath,
+                snackbarHostState = snackbarHostState,
+                sharedTransitionScope = sharedTransitionScope,
+                animatedVisibilityScope = animatedVisibilityScope,
+                onOpenDetails = onOpenDetails,
+                onOpenSeriesFolder = { category, folderPath ->
+                    activeSeriesCategoryName = category.name
+                    onOpenFolder(folderPath)
+                },
+                onPickLibraryFolder = onPickLibraryFolder,
+                onCheckUpdatesClick = onCheckUpdatesClick,
+                onOpenSettings = onOpenSettings,
+            )
         }
     }
+}
+
+// ───────────────────────────── 01 · HOME (Essenziale) ─────────────────────────────
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun HomeMainContent(
+    uiState: LibraryUiState,
+    updaterState: UpdaterUiState,
+    readableRootFolderPath: String,
+    snackbarHostState: SnackbarHostState,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    onOpenDetails: (itemId: Long, origin: String) -> Unit,
+    onOpenSeriesFolder: (BookCategory, String) -> Unit,
+    onPickLibraryFolder: () -> Unit,
+    onCheckUpdatesClick: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val reduceMotion = LocalReduceMotion.current
+    val singleBooks = uiState.singleBooks
+    val comicSeriesGroups = uiState.comicSeriesGroups
+    val mangaSeriesGroups = uiState.mangaSeriesGroups
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -347,18 +339,7 @@ fun LibraryScreen(
                 scanProcessed = uiState.syncStatus.processedCount,
                 scanTotal = uiState.syncStatus.totalCount,
                 scanFileName = uiState.syncStatus.currentFileName,
-                isSearchActive = uiState.isSearchActive,
-                searchQuery = uiState.searchQuery,
                 onCheckUpdatesClick = onCheckUpdatesClick,
-                onTitleLongPress = onTitleLongPress,
-                onSearchQueryChange = onSearchQueryChange,
-                onCloseSearch = {
-                    if (uiState.searchQuery.isNotEmpty()) {
-                        onSearchQueryChange("")
-                    } else {
-                        onToggleSearch()
-                    }
-                },
             )
         },
         bottomBar = {
@@ -367,217 +348,125 @@ fun LibraryScreen(
             )
         },
     ) { innerPadding ->
-        PullToRefreshBox(
-            isRefreshing = uiState.syncStatus.isScanning,
-            onRefresh = onRescanClick,
+        LazyColumn(
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = 10.dp,
+                bottom = 28.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(22.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            LazyColumn(
-                contentPadding = PaddingValues(
-                    start = 20.dp,
-                    end = 20.dp,
-                    top = 8.dp,
-                    bottom = 28.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(22.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                // Quick Pill Strip preserving all Grimorio features harmoniously
-                item(key = "home_quick_pills") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HomeQuickFeaturesRow(
-                            isSearchActive = uiState.isSearchActive,
-                            isSmartShelvesOpen = showSmartShelves,
-                            onToggleSearch = onToggleSearch,
-                            onOpenSurprise = onOpenSurprise,
-                            onToggleSmartShelves = { showSmartShelves = !showSmartShelves },
-                            onOpenHistory = onOpenHistory,
-                            onOpenCollections = onOpenCollections,
-                            onOpenOrders = onOpenOrders,
-                            onOpenWifiDrop = onOpenWifiDrop,
-                            onOpenProtectedShelf = onOpenProtectedShelf,
-                            onOpenSort = { showSortSheet = true },
-                            onRescanClick = onRescanClick,
-                        )
-
-                        AnimatedVisibility(
-                            visible = showSmartShelves,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut(),
-                        ) {
-                            topExtras()
-                        }
-                    }
-                }
-
-                if (uiState.totalLibraryCount == 0 && uiState.visibleItems.isEmpty()) {
-                    item(key = "empty_library") {
-                        EmptyLibraryPlaceholder(isScanning = uiState.syncStatus.isScanning)
-                    }
-                } else {
-                    // 01.A — Hero Card "In lettura"
-                    if (heroItems.isNotEmpty() && !uiState.isSearchActive) {
-                        item(key = "hero_continue_reading") {
-                            InReadingHeroSection(
-                                items = heroItems,
-                                isActualReading = uiState.continueReading.isNotEmpty(),
-                                sharedTransitionScope = sharedTransitionScope,
-                                animatedVisibilityScope = animatedVisibilityScope,
-                                onCardClick = { item -> onOpenDetails(item.id, "carousel") },
-                                onResumeClick = { item -> onOpenReaderDirect(item.id) },
-                            )
-                        }
-                    }
-
-                    // Active Search Direct Volume Matches
-                    if (uiState.isSearchActive && uiState.searchQuery.isNotBlank()) {
-                        item(key = "search_direct_header") {
-                            GrimorioSectionHeader(
-                                title = "Risultati ricerca",
-                                subtitle = "${uiState.visibleItems.size} volumi",
-                            )
-                        }
-                        if (uiState.visibleItems.isEmpty()) {
-                            item(key = "search_empty") {
-                                SectionEmptyHintCard("Nessun volume corrisponde a \"${uiState.searchQuery}\".")
-                            }
-                        } else {
-                            item(key = "search_results_row") {
-                                BooksHorizontalRow(
-                                    books = uiState.visibleItems,
-                                    sharedTransitionScope = sharedTransitionScope,
-                                    animatedVisibilityScope = animatedVisibilityScope,
-                                    onBookClick = { item -> onOpenDetails(item.id, "grid") },
-                                )
-                            }
-                        }
-                    }
-
-                    // 01.B — Sezione 1: "I miei libri" ("File singoli")
-                    item(key = "section_books") {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            GrimorioSectionHeader(
-                                title = "I miei libri",
-                                subtitle = "File singoli",
-                            )
-                            if (singleBooks.isEmpty()) {
-                                SectionEmptyHintCard("Nessun libro singolo (EPUB / PDF) trovato nella cartella.")
-                            } else {
-                                BooksHorizontalRow(
-                                    books = singleBooks,
-                                    sharedTransitionScope = sharedTransitionScope,
-                                    animatedVisibilityScope = animatedVisibilityScope,
-                                    onBookClick = { item -> onOpenDetails(item.id, "grid") },
-                                )
-                            }
-                        }
-                    }
-
-                    // 01.C — Sezione 2: "I miei comics" ("Cartelle di serie")
-                    item(key = "section_comics_header") {
-                        GrimorioSectionHeader(
-                            title = "I miei comics",
-                            subtitle = "Cartelle di serie",
-                        )
-                    }
-                    if (comicSeriesGroups.isEmpty()) {
-                        item(key = "section_comics_empty") {
-                            SectionEmptyHintCard(
-                                text = "Nessuna serie comics presente nella libreria.",
-                                containerColor = GrimorioTheme.extendedColors.comicsContainer,
-                            )
-                        }
-                    } else {
-                        items(
-                            items = comicSeriesGroups,
-                            key = { "comic_series_${it.folderPath}" },
-                        ) { group ->
-                            GrimorioSeriesCard(
-                                title = group.displayName,
-                                subtitle = formatSeriesRangeAndFormats(group.items),
-                                isComicsAccent = true,
-                                onClick = {
-                                    activeSeriesCategoryName = BookCategory.COMIC.name
-                                    onOpenFolder(group.folderPath)
-                                },
-                            )
-                        }
-                    }
-
-                    // 01.D — Sezione 3: "I miei manga" ("Solo serie")
-                    item(key = "section_manga_header") {
-                        GrimorioSectionHeader(
-                            title = "I miei manga",
-                            subtitle = "Solo serie",
-                        )
-                    }
-                    if (mangaSeriesGroups.isEmpty()) {
-                        item(key = "section_manga_empty") {
-                            SectionEmptyHintCard("Nessuna serie manga presente nella libreria.")
-                        }
-                    } else {
-                        items(
-                            items = mangaSeriesGroups,
-                            key = { "manga_series_${it.folderPath}" },
-                        ) { group ->
-                            GrimorioSeriesCard(
-                                title = group.displayName,
-                                subtitle = formatSeriesRangeAndFormats(group.items),
-                                isComicsAccent = false,
-                                onClick = {
-                                    activeSeriesCategoryName = BookCategory.MANGA.name
-                                    onOpenFolder(group.folderPath)
-                                },
-                            )
-                        }
-                    }
+            if (uiState.syncStatus.lastError != null && uiState.totalLibraryCount > 0) {
+                item(key = "sync_error_banner") {
+                    PermissionErrorBannerCard(
+                        errorMessage = uiState.syncStatus.lastError,
+                        onPickFolder = onPickLibraryFolder,
+                    )
                 }
             }
-        }
-    }
 
-    if (showSortSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showSortSheet = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 28.dp),
-            ) {
-                Text(
-                    text = "Ordina libreria per",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-                )
-
-                val options = listOf(
-                    LibrarySortOption.TITLE_ASC to "Titolo (A - Z, Natural Sort)",
-                    LibrarySortOption.RECENTLY_READ to "Letti di recente",
-                    LibrarySortOption.VOLUME_ASC to "Serie e Numero Volume",
-                    LibrarySortOption.RECENTLY_MODIFIED to "Data modifica file",
-                    LibrarySortOption.FILE_SIZE_DESC to "Dimensione file",
-                )
-
-                options.forEach { (option, label) ->
-                    ListItem(
-                        headlineContent = { Text(label) },
-                        leadingContent = {
-                            RadioButton(
-                                selected = uiState.sortOption == option,
-                                onClick = null,
-                            )
-                        },
-                        modifier = Modifier.clickable {
-                            onSortOptionChange(option)
-                            showSortSheet = false
-                        },
+            if (uiState.totalLibraryCount == 0 && uiState.visibleItems.isEmpty()) {
+                item(key = "empty_library") {
+                    EmptyLibraryPlaceholder(
+                        isScanning = uiState.syncStatus.isScanning,
+                        folderPathLabel = readableRootFolderPath,
+                        errorMessage = uiState.syncStatus.lastError,
+                        onPickFolder = onPickLibraryFolder,
                     )
+                }
+            } else {
+                // Card Hero "In lettura" (solo se c'è almeno un contenuto iniziato)
+                if (uiState.continueReading.isNotEmpty()) {
+                    item(key = "hero_continue_reading") {
+                        InReadingHeroSection(
+                            items = uiState.continueReading,
+                            sharedTransitionScope = sharedTransitionScope,
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            onOpenContentDetails = { item -> onOpenDetails(item.id, "carousel") },
+                        )
+                    }
+                }
+
+                // Sezione 1 — "I miei libri" ("File singoli")
+                item(key = "section_books") {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.animateContentSize(
+                            animationSpec = if (reduceMotion) snap() else spring(stiffness = Spring.StiffnessMediumLow),
+                        ),
+                    ) {
+                        GrimorioSectionHeader(
+                            title = "I miei libri",
+                            subtitle = "File singoli",
+                        )
+                        if (singleBooks.isEmpty()) {
+                            SectionEmptyHintCard("Nessun libro singolo (EPUB / PDF) rilevato nella cartella.")
+                        } else {
+                            BooksHorizontalRow(
+                                books = singleBooks,
+                                sharedTransitionScope = sharedTransitionScope,
+                                animatedVisibilityScope = animatedVisibilityScope,
+                                onBookClick = { item -> onOpenDetails(item.id, "grid") },
+                            )
+                        }
+                    }
+                }
+
+                // Sezione 2 — "I miei comics" ("Cartelle di serie")
+                item(key = "section_comics_header") {
+                    GrimorioSectionHeader(
+                        title = "I miei comics",
+                        subtitle = "Cartelle di serie",
+                    )
+                }
+                if (comicSeriesGroups.isEmpty()) {
+                    item(key = "section_comics_empty") {
+                        SectionEmptyHintCard(
+                            text = "Nessuna serie comics rilevata nella cartella.",
+                            containerColor = GrimorioTheme.extendedColors.comicsContainer,
+                        )
+                    }
+                } else {
+                    items(
+                        items = comicSeriesGroups,
+                        key = { "comic_series_${it.folderPath}" },
+                    ) { group ->
+                        GrimorioSeriesCard(
+                            title = group.displayName,
+                            subtitle = formatSeriesRangeAndFormats(group.items),
+                            isComicsAccent = true,
+                            onClick = { onOpenSeriesFolder(BookCategory.COMIC, group.folderPath) },
+                        )
+                    }
+                }
+
+                // Sezione 3 — "I miei manga" ("Solo serie")
+                item(key = "section_manga_header") {
+                    GrimorioSectionHeader(
+                        title = "I miei manga",
+                        subtitle = "Solo serie",
+                    )
+                }
+                if (mangaSeriesGroups.isEmpty()) {
+                    item(key = "section_manga_empty") {
+                        SectionEmptyHintCard("Nessuna serie manga rilevata nella cartella.")
+                    }
+                } else {
+                    items(
+                        items = mangaSeriesGroups,
+                        key = { "manga_series_${it.folderPath}" },
+                    ) { group ->
+                        GrimorioSeriesCard(
+                            title = group.displayName,
+                            subtitle = formatSeriesRangeAndFormats(group.items),
+                            isComicsAccent = false,
+                            onClick = { onOpenSeriesFolder(BookCategory.MANGA, group.folderPath) },
+                        )
+                    }
                 }
             }
         }
@@ -593,15 +482,11 @@ private fun HomeTopBar(
     scanProcessed: Int,
     scanTotal: Int,
     scanFileName: String?,
-    isSearchActive: Boolean,
-    searchQuery: String,
     onCheckUpdatesClick: () -> Unit,
-    onTitleLongPress: () -> Unit,
-    onSearchQueryChange: (String) -> Unit,
-    onCloseSearch: () -> Unit,
 ) {
     val ext = GrimorioTheme.extendedColors
     val highContrast = LocalUserPreferences.current.highContrast
+    val reduceMotion = LocalReduceMotion.current
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -625,12 +510,6 @@ private fun HomeTopBar(
                     shape = GrimorioShapes.Pill,
                     color = ext.topBarCircleContainer,
                     border = if (highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
-                    modifier = Modifier
-                        .clip(GrimorioShapes.Pill)
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = onTitleLongPress,
-                        ),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -685,11 +564,11 @@ private fun HomeTopBar(
                 }
             }
 
-            // Live SAF Differential Scan Banner
+            // Indicatore discreto durante l'indicizzazione automatica in background
             AnimatedVisibility(
                 visible = isScanning,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut(),
+                enter = if (reduceMotion) EnterTransition.None else expandVertically() + fadeIn(),
+                exit = if (reduceMotion) ExitTransition.None else shrinkVertically() + fadeOut(),
             ) {
                 Column(
                     modifier = Modifier
@@ -697,9 +576,9 @@ private fun HomeTopBar(
                         .padding(horizontal = 20.dp, vertical = 6.dp),
                 ) {
                     val label = if (scanTotal > 0) {
-                        "Scansione in corso ($scanProcessed/$scanTotal): ${scanFileName.orEmpty()}"
+                        "Aggiornamento libreria ($scanProcessed/$scanTotal): ${scanFileName.orEmpty()}"
                     } else {
-                        "Scansione rapida cartella SAF in corso…"
+                        "Lettura contenuti dalla cartella libreria…"
                     }
                     Text(
                         text = label,
@@ -714,49 +593,18 @@ private fun HomeTopBar(
                             progress = { (scanProcessed.toFloat() / scanTotal.toFloat()).coerceIn(0f, 1f) },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(5.dp)
+                                .height(4.dp)
                                 .clip(CircleShape),
                         )
                     } else {
                         LinearProgressIndicator(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(5.dp)
+                                .height(4.dp)
                                 .clip(CircleShape),
                         )
                     }
                 }
-            }
-
-            // Inline Search Pill Bar
-            AnimatedVisibility(
-                visible = isSearchActive,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut(),
-            ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    singleLine = true,
-                    shape = GrimorioShapes.Pill,
-                    placeholder = { Text("Cerca titolo, serie o autore…") },
-                    leadingIcon = {
-                        Icon(GrimorioIcons.Search, contentDescription = null)
-                    },
-                    trailingIcon = {
-                        IconButton(onClick = onCloseSearch) {
-                            Icon(GrimorioIcons.Close, contentDescription = "Chiudi ricerca")
-                        }
-                    },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        unfocusedBorderColor = Color.Transparent,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                )
             }
         }
     }
@@ -826,164 +674,22 @@ private fun GrimorioHomeBottomBar(
     }
 }
 
-@Composable
-private fun HomeQuickFeaturesRow(
-    isSearchActive: Boolean,
-    isSmartShelvesOpen: Boolean,
-    onToggleSearch: () -> Unit,
-    onOpenSurprise: () -> Unit,
-    onToggleSmartShelves: () -> Unit,
-    onOpenHistory: () -> Unit,
-    onOpenCollections: (Int) -> Unit,
-    onOpenOrders: () -> Unit,
-    onOpenWifiDrop: () -> Unit,
-    onOpenProtectedShelf: () -> Unit,
-    onOpenSort: () -> Unit,
-    onRescanClick: () -> Unit,
-) {
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item {
-            QuickActionPill(
-                icon = GrimorioIcons.Search,
-                label = "Cerca",
-                active = isSearchActive,
-                onClick = onToggleSearch,
-            )
-        }
-        item {
-            QuickActionPill(
-                icon = GrimorioIcons.History,
-                label = "Cronologia",
-                onClick = onOpenHistory,
-            )
-        }
-        item {
-            QuickActionPill(
-                icon = GrimorioIcons.Casino,
-                label = "Sorprendimi",
-                onClick = onOpenSurprise,
-            )
-        }
-        item {
-            QuickActionPill(
-                icon = GrimorioIcons.AutoStories,
-                label = "Scaffali",
-                active = isSmartShelvesOpen,
-                onClick = onToggleSmartShelves,
-            )
-        }
-        item {
-            QuickActionPill(
-                icon = GrimorioIcons.ContentCut,
-                label = "Scrapbook",
-                onClick = { onOpenCollections(0) },
-            )
-        }
-        item {
-            QuickActionPill(
-                icon = GrimorioIcons.BarChart,
-                label = "Statistiche",
-                onClick = { onOpenCollections(1) },
-            )
-        }
-        item {
-            QuickActionPill(
-                icon = GrimorioIcons.BookmarkOutline,
-                label = "Ordini",
-                onClick = onOpenOrders,
-            )
-        }
-        item {
-            QuickActionPill(
-                icon = GrimorioIcons.Wifi,
-                label = "Wi-Fi Drop",
-                onClick = onOpenWifiDrop,
-            )
-        }
-        item {
-            QuickActionPill(
-                icon = GrimorioIcons.Sort,
-                label = "Ordina",
-                onClick = onOpenSort,
-            )
-        }
-        item {
-            QuickActionPill(
-                icon = GrimorioIcons.Refresh,
-                label = "Scansiona",
-                onClick = onRescanClick,
-            )
-        }
-        item {
-            QuickActionPill(
-                icon = GrimorioIcons.Lock,
-                label = "Protetto",
-                onClick = onOpenProtectedShelf,
-            )
-        }
-    }
-}
-
-@Composable
-private fun QuickActionPill(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    active: Boolean = false,
-) {
-    val highContrast = LocalUserPreferences.current.highContrast
-    val bg = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow
-    val fg = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-
-    Surface(
-        onClick = onClick,
-        shape = GrimorioShapes.Pill,
-        color = bg,
-        contentColor = fg,
-        border = if (highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(15.dp),
-                tint = if (active) fg else MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-    }
-}
-
 // ───────────────────────────── Hero Card "In lettura" ─────────────────────────────
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun InReadingHeroSection(
     items: List<LibraryItem>,
-    isActualReading: Boolean,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
-    onCardClick: (LibraryItem) -> Unit,
-    onResumeClick: (LibraryItem) -> Unit,
+    onOpenContentDetails: (LibraryItem) -> Unit,
 ) {
     if (items.size == 1) {
         InReadingHeroCard(
             item = items.first(),
-            isActualReading = isActualReading,
             sharedTransitionScope = sharedTransitionScope,
             animatedVisibilityScope = animatedVisibilityScope,
-            onCardClick = { onCardClick(items.first()) },
-            onResumeClick = { onResumeClick(items.first()) },
+            onOpenContentDetails = { onOpenContentDetails(items.first()) },
         )
     } else {
         val pagerState = rememberPagerState(pageCount = { items.size })
@@ -995,11 +701,9 @@ private fun InReadingHeroSection(
                 val item = items[index]
                 InReadingHeroCard(
                     item = item,
-                    isActualReading = isActualReading,
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope,
-                    onCardClick = { onCardClick(item) },
-                    onResumeClick = { onResumeClick(item) },
+                    onOpenContentDetails = { onOpenContentDetails(item) },
                 )
             }
             Row(
@@ -1029,17 +733,15 @@ private fun InReadingHeroSection(
 @Composable
 private fun InReadingHeroCard(
     item: LibraryItem,
-    isActualReading: Boolean,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
-    onCardClick: () -> Unit,
-    onResumeClick: () -> Unit,
+    onOpenContentDetails: () -> Unit,
 ) {
     val ext = GrimorioTheme.extendedColors
     val highContrast = LocalUserPreferences.current.highContrast
 
     Card(
-        onClick = onCardClick,
+        onClick = onOpenContentDetails,
         shape = GrimorioShapes.HeroCard,
         border = if (highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
         colors = CardDefaults.cardColors(
@@ -1084,27 +786,21 @@ private fun InReadingHeroCard(
                 Spacer(modifier = Modifier.height(2.dp))
 
                 Surface(
-                    onClick = onResumeClick,
+                    onClick = onOpenContentDetails,
                     shape = GrimorioShapes.Pill,
                     color = ext.onHeroContainer.copy(alpha = 0.16f),
                     contentColor = ext.onHeroContainer,
                 ) {
-                    Row(
+                    Text(
+                        text = "Apri scheda →",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = ext.onHeroContainer,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = if (isActualReading) "Riprendi →" else "Inizia →",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = ext.onHeroContainer,
-                        )
-                    }
+                    )
                 }
             }
 
-            // Destra: Contenitore arrotondato con copertina reale o placeholder "COPERTINA" (#4A3480)
             with(sharedTransitionScope) {
                 Box(
                     modifier = Modifier
@@ -1120,8 +816,15 @@ private fun InReadingHeroCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (!item.coverCachePath.isNullOrBlank()) {
+                        val context = LocalContext.current
+                        val heroCoverRequest = remember(item.coverCachePath) {
+                            ImageRequest.Builder(context)
+                                .data(File(item.coverCachePath))
+                                .size(Size(320, 460))
+                                .build()
+                        }
                         AsyncImage(
-                            model = File(item.coverCachePath),
+                            model = heroCoverRequest,
                             contentDescription = item.talkBackDescription(),
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
@@ -1208,7 +911,6 @@ private fun BooksHorizontalRow(
                             )
                         }
 
-                        // Badge pillola in alto a sinistra ("EPUB", "PDF", ecc.)
                         GrimorioPillBadge(
                             text = item.format.name,
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f),
@@ -1228,7 +930,7 @@ private fun BooksHorizontalRow(
                             ) {
                                 Icon(
                                     imageVector = GrimorioIcons.Check,
-                                    contentDescription = "Completato",
+                                    contentDescription = "Terminato",
                                     tint = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier
                                         .padding(4.dp)
@@ -1310,8 +1012,10 @@ private fun SeriesFolderDetailScreen(
     val seriesDisplayName = folderGroup?.displayName
         ?: folderPath.trim('/').substringAfterLast('/', folderPath.trim('/')).ifBlank { "Cartella Principale" }
 
-    val rawVolumes = remember(folderGroup, fallbackItems, folderPath) {
-        folderGroup?.items ?: fallbackItems.filter { it.folderPath == folderPath }
+    val rawVolumes = remember(folderGroup, fallbackItems, folderPath, sectionCategory) {
+        val base = folderGroup?.items ?: fallbackItems.filter { it.folderPath == folderPath }
+        val byCat = base.filter { it.category == sectionCategory }
+        byCat.ifEmpty { base }
     }
 
     val sortedVolumes = remember(rawVolumes, ascendingOrder) {
@@ -1349,7 +1053,6 @@ private fun SeriesFolderDetailScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            // Banner Serie (Header Card)
             item(key = "series_banner") {
                 Card(
                     shape = GrimorioShapes.HeroCard,
@@ -1402,7 +1105,6 @@ private fun SeriesFolderDetailScreen(
                 }
             }
 
-            // Header Lista: "Volumi" a sinistra + chip pillola ordinamento "Numero ↑" a destra
             item(key = "volumes_list_header") {
                 Spacer(modifier = Modifier.height(4.dp))
                 GrimorioSectionHeader(
@@ -1426,7 +1128,6 @@ private fun SeriesFolderDetailScreen(
                 )
             }
 
-            // Lista Volumi impilata
             itemsIndexed(
                 items = sortedVolumes,
                 key = { _, item -> "series_vol_${item.id}" },
@@ -1434,7 +1135,7 @@ private fun SeriesFolderDetailScreen(
                 val naturalIndex = if (ascendingOrder) index + 1 else (sortedVolumes.size - index)
                 val badgeNumber = formatTwoDigitVolume(item.volumeNumber, fallbackIndexOneBased = naturalIndex)
                 val progressTag = when {
-                    item.readingStatus == ReadingStatus.COMPLETED -> " · Completato"
+                    item.readingStatus == ReadingStatus.COMPLETED -> " · Terminato"
                     item.progressPercent > 0f -> " · ${(item.progressPercent * 100).toInt()}%"
                     else -> ""
                 }
@@ -1455,7 +1156,6 @@ private fun SeriesFolderDetailScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        // Sinistra: Badge circolare/arrotondato lavanda con numero volume (01, 02, 03)
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
@@ -1472,7 +1172,6 @@ private fun SeriesFolderDetailScreen(
                             )
                         }
 
-                        // Centro: "TITOLO VOLUME" bold + sottotitolo "Vol. 01 · CBZ"
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -1494,7 +1193,6 @@ private fun SeriesFolderDetailScreen(
                             )
                         }
 
-                        // Destra: Chevron >
                         Icon(
                             imageVector = GrimorioIcons.ChevronRight,
                             contentDescription = null,
@@ -1508,7 +1206,7 @@ private fun SeriesFolderDetailScreen(
     }
 }
 
-// ───────────────────── Shared Thumbnail & Empty State (Preserved) ─────────────────────
+// ───────────────────── Shared Thumbnail, Permission Banner & Empty State ─────────────────────
 
 @Composable
 internal fun BookCoverThumbnail(
@@ -1523,8 +1221,15 @@ internal fun BookCoverThumbnail(
         contentAlignment = Alignment.Center,
     ) {
         if (!coverPath.isNullOrBlank()) {
+            val context = LocalContext.current
+            val thumbRequest = remember(coverPath) {
+                ImageRequest.Builder(context)
+                    .data(File(coverPath))
+                    .size(Size(360, 520))
+                    .build()
+            }
             AsyncImage(
-                model = File(coverPath),
+                model = thumbRequest,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -1542,7 +1247,7 @@ internal fun BookCoverThumbnail(
                     modifier = Modifier.size(28.dp),
                 )
                 Text(
-                    text = if (hasError) "File corrotto" else title,
+                    text = if (hasError) "File illeggibile" else title,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
@@ -1555,7 +1260,69 @@ internal fun BookCoverThumbnail(
 }
 
 @Composable
-private fun EmptyLibraryPlaceholder(isScanning: Boolean) {
+private fun PermissionErrorBannerCard(
+    errorMessage: String,
+    onPickFolder: () -> Unit,
+) {
+    Card(
+        shape = GrimorioShapes.ListCard,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = GrimorioIcons.ErrorOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = "Permesso cartella libreria richiesto",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+            Text(
+                text = errorMessage,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            Button(
+                onClick = onPickFolder,
+                shape = GrimorioShapes.Pill,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
+            ) {
+                Icon(
+                    imageVector = GrimorioIcons.FolderOpen,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Riseleziona cartella", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyLibraryPlaceholder(
+    isScanning: Boolean,
+    folderPathLabel: String = "",
+    errorMessage: String? = null,
+    onPickFolder: () -> Unit = {},
+) {
     Card(
         shape = GrimorioShapes.HeroCard,
         colors = CardDefaults.cardColors(
@@ -1566,7 +1333,7 @@ private fun EmptyLibraryPlaceholder(isScanning: Boolean) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 48.dp, horizontal = 24.dp),
+                .padding(vertical = 36.dp, horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -1574,32 +1341,73 @@ private fun EmptyLibraryPlaceholder(isScanning: Boolean) {
                 modifier = Modifier
                     .size(64.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainer),
+                    .background(
+                        if (errorMessage != null) MaterialTheme.colorScheme.errorContainer
+                        else MaterialTheme.colorScheme.surfaceContainer,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = GrimorioIcons.AutoStories,
+                    imageVector = if (errorMessage != null) GrimorioIcons.ErrorOutline else GrimorioIcons.AutoStories,
                     contentDescription = null,
                     modifier = Modifier.size(32.dp),
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = if (errorMessage != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                 )
             }
             Text(
-                text = if (isScanning) "Indicizzazione dei tuoi libri…" else "Nessun volume trovato",
+                text = when {
+                    isScanning -> "Rilevamento contenuti in corso…"
+                    errorMessage != null -> "Accesso alla cartella revocato"
+                    else -> "Nessun volume rilevato"
+                },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
             )
             Text(
-                text = if (isScanning) {
-                    "I volumi appariranno qui automaticamente in tempo reale."
-                } else {
-                    "Aggiungi file EPUB, PDF, CBZ, CBR o ZIP nella cartella libreria scelta in Impostazioni."
+                text = when {
+                    isScanning -> "I file CBZ, CBR, ZIP, PDF ed EPUB appariranno qui automaticamente."
+                    errorMessage != null -> errorMessage
+                    else -> "Inserisci file CBZ, CBR, ZIP, PDF o EPUB nella cartella selezionata oppure scegli la cartella corretta."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
+            if (folderPathLabel.isNotBlank()) {
+                Surface(
+                    shape = GrimorioShapes.Pill,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Text(
+                        text = "Cartella: $folderPathLabel",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    )
+                }
+            }
+            if (!isScanning) {
+                Button(
+                    onClick = onPickFolder,
+                    shape = GrimorioShapes.Pill,
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 11.dp),
+                    modifier = Modifier.padding(top = 4.dp),
+                ) {
+                    Icon(
+                        imageVector = GrimorioIcons.FolderOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (errorMessage != null) "Riseleziona cartella" else "Cambia cartella libreria",
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
         }
     }
 }

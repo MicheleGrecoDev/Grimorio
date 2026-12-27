@@ -1,6 +1,7 @@
 package com.grimorio.feature.onboarding
 
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.grimorio.core.storage.backup.LocalBackupManager
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@Immutable
 data class OnboardingUiState(
     val isPersistingPermission: Boolean = false,
     val isRestoringBackup: Boolean = false,
