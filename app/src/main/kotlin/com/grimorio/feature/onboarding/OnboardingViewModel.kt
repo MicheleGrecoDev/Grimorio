@@ -7,7 +7,9 @@ import androidx.lifecycle.viewModelScope
 import com.grimorio.core.storage.backup.LocalBackupManager
 import com.grimorio.core.storage.preferences.LibraryPreferencesRepository
 import com.grimorio.core.storage.sync.LibrarySyncScheduler
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,8 +47,10 @@ class OnboardingViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isPersistingPermission = true, errorMessage = null) }
             runCatching {
-                preferencesRepository.persistLibraryTreeUri(treeUri)
-                syncScheduler.enqueueImmediateSync(treeUri = treeUri, replaceExisting = true)
+                withContext(NonCancellable) {
+                    preferencesRepository.persistLibraryTreeUri(treeUri)
+                    syncScheduler.enqueueImmediateSync(treeUri = treeUri, replaceExisting = true)
+                }
             }.onSuccess {
                 _uiState.update { it.copy(isPersistingPermission = false) }
                 _effects.send(OnboardingEffect.NavigateToLibrary)

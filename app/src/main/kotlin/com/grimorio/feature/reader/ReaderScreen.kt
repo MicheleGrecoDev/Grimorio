@@ -3,6 +3,8 @@ package com.grimorio.feature.reader
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.net.Uri
+import androidx.compose.runtime.key
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -138,15 +140,53 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
+fun ExternalReaderRoute(
+    uriString: String,
+    mimeType: String? = null,
+    requestId: Long = 0L,
+    onNavigateBack: () -> Unit,
+) {
+    val container = LocalAppContainer.current
+    val appContext = LocalContext.current.applicationContext
+    val viewModel: ReaderViewModel = viewModel(key = "external_reader_${uriString.hashCode()}_$requestId") {
+        ReaderViewModel(
+            appContext = appContext,
+            libraryDao = container.libraryDao,
+            readingProgressDao = container.readingProgressDao,
+            settingsOverrideDao = container.readerSettingsOverrideDao,
+            bookmarkDao = container.bookmarkDao,
+            readingHistoryDao = container.readingHistoryDao,
+            pinnedReferenceDao = container.pinnedReferenceDao,
+            coverCacheManager = container.coverCacheManager,
+            engineFactory = container.readerEngineFactory,
+            volumeKeyController = container.volumeKeyController,
+        )
+    }
+    LaunchedEffect(uriString, mimeType, requestId) {
+        val parsed = runCatching { Uri.parse(uriString) }.getOrNull()
+        if (parsed != null) {
+            viewModel.openExternalDocument(uri = parsed, mimeType = mimeType)
+        }
+        viewModel.setHudVisibility(true)
+    }
+
+    ReaderRouteContent(
+        viewModel = viewModel,
+        onNavigateBack = onNavigateBack,
+    )
+}
+
+@Composable
 fun ReaderRoute(
     itemId: Long,
     initialPage: Int? = null,
     onNavigateBack: () -> Unit,
 ) {
     val container = LocalAppContainer.current
-    val prefsScope = rememberCoroutineScope()
+    val appContext = LocalContext.current.applicationContext
     val viewModel: ReaderViewModel = viewModel(key = "reader_$itemId") {
         ReaderViewModel(
+            appContext = appContext,
             libraryDao = container.libraryDao,
             readingProgressDao = container.readingProgressDao,
             settingsOverrideDao = container.readerSettingsOverrideDao,
@@ -163,13 +203,26 @@ fun ReaderRoute(
         viewModel.setHudVisibility(true)
     }
 
+    ReaderRouteContent(
+        viewModel = viewModel,
+        onNavigateBack = onNavigateBack,
+    )
+}
+
+@Composable
+private fun ReaderRouteContent(
+    viewModel: ReaderViewModel,
+    onNavigateBack: () -> Unit,
+) {
+    val container = LocalAppContainer.current
+    val prefsScope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val globalOverride by container.readerSettingsOverrideDao
         .observeOverride("global")
         .collectAsStateWithLifecycle(initialValue = null)
     val activeDocItem = uiState.item
-    val hasSpecificOverride by remember(activeDocItem?.id, activeDocItem?.folderPath) {
-        if (activeDocItem == null) {
+    val hasSpecificOverride by remember(activeDocItem?.id, activeDocItem?.folderPath, uiState.isExternalDocument) {
+        if (activeDocItem == null || uiState.isExternalDocument || activeDocItem.id <= 0L) {
             flowOf(true)
         } else {
             container.readerSettingsOverrideDao.observeItemAndFolderOverrides(
@@ -416,95 +469,97 @@ fun ReaderScreen(
                     val engine = uiState.engine
                     val totalPages = uiState.totalPages.coerceAtLeast(1)
 
-                    if (uiState.readingDirection == ReadingDirection.VERTICAL_WEBTOON) {
-                        VerticalWebtoonViewport(
-                            documentKey = uiState.documentKey,
-                            engine = engine,
-                            totalPages = totalPages,
-                            currentPage = uiState.currentPage,
-                            autoCrop = uiState.autoCrop,
-                            volumeEvents = volumeEvents,
-                            onPageChanged = onPageChanged,
-                            onCenterTap = onToggleHud,
-                        )
-                    } else {
-                        val isRtl = uiState.readingDirection == ReadingDirection.RTL
-                        val pagerState = rememberPagerState(
-                            initialPage = uiState.currentPage.coerceIn(0, totalPages - 1),
-                            pageCount = { totalPages },
-                        )
-
-                        // Sync Pager -> ViewModel
-                        LaunchedEffect(pagerState) {
-                            snapshotFlow { pagerState.settledPage }
-                                .distinctUntilChanged()
-                                .collect { page -> onPageChanged(page) }
-                        }
-
-                        // Sync external jumps (Slider / Buttons / Volume keys) -> Pager
-                        LaunchedEffect(uiState.currentPage) {
-                            if (pagerState.currentPage != uiState.currentPage && !pagerState.isScrollInProgress) {
-                                if (reduceMotion) {
-                                    pagerState.scrollToPage(uiState.currentPage)
-                                } else {
-                                    pagerState.animateScrollToPage(uiState.currentPage)
-                                }
-                            }
-                        }
-
-                        // Hardware Volume Buttons listener
-                        LaunchedEffect(volumeEvents, totalPages) {
-                            volumeEvents.collect { action ->
-                                val target = when (action) {
-                                    VolumePageAction.NEXT_PAGE -> (pagerState.currentPage + 1).coerceAtMost(totalPages - 1)
-                                    VolumePageAction.PREVIOUS_PAGE -> (pagerState.currentPage - 1).coerceAtLeast(0)
-                                }
-                                if (target != pagerState.currentPage) {
-                                    pagerState.moveTo(target, animated = !reduceMotion)
-                                }
-                            }
-                        }
-
-                        HorizontalPager(
-                            state = pagerState,
-                            reverseLayout = isRtl,
-                            beyondViewportPageCount = 1,
-                            key = { index -> "page_$index" },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(if (uiState.isHudVisible) 8.dp else 0.dp),
-                        ) { pageIndex ->
-                            ZoomableReaderPage(
+                    key(uiState.documentKey) {
+                        if (uiState.readingDirection == ReadingDirection.VERTICAL_WEBTOON) {
+                            VerticalWebtoonViewport(
                                 documentKey = uiState.documentKey,
-                                pageIndex = pageIndex,
                                 engine = engine,
-                                scaleType = uiState.scaleType,
-                                isCurrentPage = pagerState.currentPage == pageIndex,
-                                isRtl = isRtl,
+                                totalPages = totalPages,
+                                currentPage = uiState.currentPage,
                                 autoCrop = uiState.autoCrop,
-                                smartDark = userPrefs.smartDarkManga,
-                                paperTint = paperTint,
-                                smartPanel = userPrefs.smartPanelView,
-                                tapZonePreset = userPrefs.tapZonePreset,
-                                autoFitDoubleSpreads = userPrefs.autoFitDoubleSpreads,
-                                onLeftZoneTap = {
-                                    val nextTarget = if (isRtl) {
-                                        (pagerState.currentPage + 1).coerceAtMost(totalPages - 1)
-                                    } else {
-                                        (pagerState.currentPage - 1).coerceAtLeast(0)
-                                    }
-                                    coroutineScope.launch { pagerState.moveTo(nextTarget, animated = !reduceMotion) }
-                                },
-                                onCenterZoneTap = onToggleHud,
-                                onRightZoneTap = {
-                                    val nextTarget = if (isRtl) {
-                                        (pagerState.currentPage - 1).coerceAtLeast(0)
-                                    } else {
-                                        (pagerState.currentPage + 1).coerceAtMost(totalPages - 1)
-                                    }
-                                    coroutineScope.launch { pagerState.moveTo(nextTarget, animated = !reduceMotion) }
-                                },
+                                volumeEvents = volumeEvents,
+                                onPageChanged = onPageChanged,
+                                onCenterTap = onToggleHud,
                             )
+                        } else {
+                            val isRtl = uiState.readingDirection == ReadingDirection.RTL
+                            val pagerState = rememberPagerState(
+                                initialPage = uiState.currentPage.coerceIn(0, totalPages - 1),
+                                pageCount = { totalPages },
+                            )
+
+                            // Sync Pager -> ViewModel
+                            LaunchedEffect(pagerState) {
+                                snapshotFlow { pagerState.settledPage }
+                                    .distinctUntilChanged()
+                                    .collect { page -> onPageChanged(page) }
+                            }
+
+                            // Sync external jumps (Slider / Buttons / Volume keys) -> Pager
+                            LaunchedEffect(uiState.currentPage) {
+                                if (pagerState.currentPage != uiState.currentPage && !pagerState.isScrollInProgress) {
+                                    if (reduceMotion) {
+                                        pagerState.scrollToPage(uiState.currentPage)
+                                    } else {
+                                        pagerState.animateScrollToPage(uiState.currentPage)
+                                    }
+                                }
+                            }
+
+                            // Hardware Volume Buttons listener
+                            LaunchedEffect(volumeEvents, totalPages) {
+                                volumeEvents.collect { action ->
+                                    val target = when (action) {
+                                        VolumePageAction.NEXT_PAGE -> (pagerState.currentPage + 1).coerceAtMost(totalPages - 1)
+                                        VolumePageAction.PREVIOUS_PAGE -> (pagerState.currentPage - 1).coerceAtLeast(0)
+                                    }
+                                    if (target != pagerState.currentPage) {
+                                        pagerState.moveTo(target, animated = !reduceMotion)
+                                    }
+                                }
+                            }
+
+                            HorizontalPager(
+                                state = pagerState,
+                                reverseLayout = isRtl,
+                                beyondViewportPageCount = 1,
+                                key = { index -> "page_$index" },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(if (uiState.isHudVisible) 8.dp else 0.dp),
+                            ) { pageIndex ->
+                                ZoomableReaderPage(
+                                    documentKey = uiState.documentKey,
+                                    pageIndex = pageIndex,
+                                    engine = engine,
+                                    scaleType = uiState.scaleType,
+                                    isCurrentPage = pagerState.currentPage == pageIndex,
+                                    isRtl = isRtl,
+                                    autoCrop = uiState.autoCrop,
+                                    smartDark = userPrefs.smartDarkManga,
+                                    paperTint = paperTint,
+                                    smartPanel = userPrefs.smartPanelView,
+                                    tapZonePreset = userPrefs.tapZonePreset,
+                                    autoFitDoubleSpreads = userPrefs.autoFitDoubleSpreads,
+                                    onLeftZoneTap = {
+                                        val nextTarget = if (isRtl) {
+                                            (pagerState.currentPage + 1).coerceAtMost(totalPages - 1)
+                                        } else {
+                                            (pagerState.currentPage - 1).coerceAtLeast(0)
+                                        }
+                                        coroutineScope.launch { pagerState.moveTo(nextTarget, animated = !reduceMotion) }
+                                    },
+                                    onCenterZoneTap = onToggleHud,
+                                    onRightZoneTap = {
+                                        val nextTarget = if (isRtl) {
+                                            (pagerState.currentPage - 1).coerceAtLeast(0)
+                                        } else {
+                                            (pagerState.currentPage + 1).coerceAtMost(totalPages - 1)
+                                        }
+                                        coroutineScope.launch { pagerState.moveTo(nextTarget, animated = !reduceMotion) }
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -828,8 +883,8 @@ fun ReaderScreen(
             bookmarkedPages = uiState.bookmarkedPages,
             isCurrentPageBookmarked = uiState.isCurrentPageBookmarked,
             isSettingCover = uiState.isSettingCover,
-            hasItem = uiState.item != null,
-            hasEngine = uiState.engine != null,
+            hasItem = uiState.item != null && !uiState.isExternalDocument,
+            hasEngine = uiState.engine != null && !uiState.isExternalDocument,
             onJumpToPage = { pageIdx ->
                 showIndexToolsSheet = false
                 onPageChanged(pageIdx)
@@ -854,6 +909,7 @@ fun ReaderScreen(
             autoCrop = uiState.autoCrop,
             keepScreenOn = uiState.keepScreenOn,
             isFolderLevelOverride = uiState.isFolderLevelOverride,
+            isExternalDocument = uiState.isExternalDocument,
             userPrefs = userPrefs,
             onPrefsChange = onPrefsChange,
             pinnedReferences = uiState.pinnedReferences,
@@ -872,7 +928,7 @@ fun ReaderScreen(
     }
 
     val activeItem = uiState.item
-    if (showGlossarySheet && activeItem != null) {
+    if (showGlossarySheet && activeItem != null && !uiState.isExternalDocument) {
         SeriesGlossarySheet(
             seriesFolderPath = activeItem.folderPath,
             seriesDisplayName = activeItem.seriesName ?: activeItem.displayFolderName,
@@ -969,17 +1025,19 @@ private fun ReaderIndexAndToolsSheet(
                 fontWeight = FontWeight.Black,
             )
 
-            // Quick Actions
-            ReaderToolActionCard(
-                icon = if (isCurrentPageBookmarked) GrimorioIcons.BookmarkFilled else GrimorioIcons.BookmarkOutline,
-                title = if (isCurrentPageBookmarked) {
-                    "Rimuovi segnalibro da pagina ${currentPage + 1}"
-                } else {
-                    "Aggiungi segnalibro a pagina ${currentPage + 1}"
-                },
-                subtitle = "Salva questa pagina per ritrovarla subito",
-                onClick = onToggleBookmark,
-            )
+            // Quick Actions (library items only)
+            if (hasItem) {
+                ReaderToolActionCard(
+                    icon = if (isCurrentPageBookmarked) GrimorioIcons.BookmarkFilled else GrimorioIcons.BookmarkOutline,
+                    title = if (isCurrentPageBookmarked) {
+                        "Rimuovi segnalibro da pagina ${currentPage + 1}"
+                    } else {
+                        "Aggiungi segnalibro a pagina ${currentPage + 1}"
+                    },
+                    subtitle = "Salva questa pagina per ritrovarla subito",
+                    onClick = onToggleBookmark,
+                )
+            }
 
             if (hasEngine) {
                 ReaderToolActionCard(
@@ -1250,6 +1308,7 @@ private fun ReaderQuickSettingsSheet(
     autoCrop: Boolean,
     keepScreenOn: Boolean,
     isFolderLevelOverride: Boolean,
+    isExternalDocument: Boolean = false,
     userPrefs: UserPreferences,
     onPrefsChange: ((UserPreferences) -> UserPreferences) -> Unit,
     pinnedReferences: List<PinnedReferenceEntity>,
@@ -1281,28 +1340,30 @@ private fun ReaderQuickSettingsSheet(
                 fontWeight = FontWeight.Black,
             )
 
-            Surface(
-                onClick = onSetPageAsCover,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+            if (!isExternalDocument) {
+                Surface(
+                    onClick = onSetPageAsCover,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(
-                        imageVector = GrimorioIcons.Image,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = "Imposta questa pagina come copertina",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = GrimorioIcons.Image,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = "Imposta questa pagina come copertina",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
 
@@ -1391,29 +1452,31 @@ private fun ReaderQuickSettingsSheet(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Applica a tutta la cartella / serie",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Text(
-                        text = "Salva questa configurazione come predefinita per i volumi della stessa cartella",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (!isExternalDocument) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Applica a tutta la cartella / serie",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        Text(
+                            text = "Salva questa configurazione come predefinita per i volumi della stessa cartella",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = applyToFolder,
+                        onCheckedChange = { checked ->
+                            applyToFolder = checked
+                            onApply(readingDirection, scaleType, autoCrop, keepScreenOn, checked)
+                        },
                     )
                 }
-                Switch(
-                    checked = applyToFolder,
-                    onCheckedChange = { checked ->
-                        applyToFolder = checked
-                        onApply(readingDirection, scaleType, autoCrop, keepScreenOn, checked)
-                    },
-                )
             }
 
             NextGenReaderSection(

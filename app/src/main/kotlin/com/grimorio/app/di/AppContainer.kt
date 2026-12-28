@@ -75,7 +75,11 @@ class AppContainer(context: Context) {
     }
 
     val preferencesRepository: LibraryPreferencesRepository by lazy {
-        LibraryPreferencesRepository(appContext, preferencesDataStore)
+        LibraryPreferencesRepository(
+            context = appContext,
+            legacyDataStore = preferencesDataStore,
+            userPreferencesRepository = userPreferencesRepository,
+        )
     }
 
     val userPreferencesRepository: UserPreferencesRepository by lazy {

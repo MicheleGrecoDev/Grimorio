@@ -29,6 +29,10 @@ class UserPreferencesRepository(
         .map { it.toUserPreferences() }
         .stateIn(scope, SharingStarted.Eagerly, UserPreferences())
 
+    val rootFolderUriFlow = dataStore.data
+        .catch { emit(androidx.datastore.preferences.core.emptyPreferences()) }
+        .map { prefs -> prefs[Keys.rootFolderUri]?.takeIf { it.isNotBlank() } }
+
     /** Attende la prima lettura da disco (evita il lampo di tema sbagliato all'avvio). */
     suspend fun awaitLoaded(): UserPreferences = dataStore.data
         .catch { emit(androidx.datastore.preferences.core.emptyPreferences()) }
@@ -39,6 +43,18 @@ class UserPreferencesRepository(
     suspend fun update(transform: (UserPreferences) -> UserPreferences) {
         dataStore.edit { prefs ->
             prefs.write(transform(prefs.toUserPreferences()))
+        }
+    }
+
+    /** Salva l'unica cartella radice SAF (`rootFolderUri`) in DataStore. */
+    suspend fun setRootFolderUri(uriString: String?) {
+        dataStore.edit { prefs ->
+            val clean = uriString?.trim()?.takeIf { it.isNotEmpty() }
+            if (clean != null) {
+                prefs[Keys.rootFolderUri] = clean
+            } else {
+                prefs.remove(Keys.rootFolderUri)
+            }
         }
     }
 
@@ -64,6 +80,7 @@ class UserPreferencesRepository(
         val volumeKeysNavigation = booleanPreferencesKey("volume_keys_navigation")
         val invertVolumeKeys = booleanPreferencesKey("invert_volume_keys")
         val keepScreenOn = booleanPreferencesKey("keep_screen_on")
+        val rootFolderUri = stringPreferencesKey("root_folder_uri")
     }
 
     private fun Preferences.toUserPreferences(): UserPreferences {
@@ -90,6 +107,7 @@ class UserPreferencesRepository(
             volumeKeysNavigation = this[Keys.volumeKeysNavigation] ?: d.volumeKeysNavigation,
             invertVolumeKeys = this[Keys.invertVolumeKeys] ?: d.invertVolumeKeys,
             keepScreenOn = this[Keys.keepScreenOn] ?: d.keepScreenOn,
+            rootFolderUri = this[Keys.rootFolderUri]?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -115,6 +133,12 @@ class UserPreferencesRepository(
         this[Keys.volumeKeysNavigation] = p.volumeKeysNavigation
         this[Keys.invertVolumeKeys] = p.invertVolumeKeys
         this[Keys.keepScreenOn] = p.keepScreenOn
+        val cleanRoot = p.rootFolderUri?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanRoot != null) {
+            this[Keys.rootFolderUri] = cleanRoot
+        } else {
+            this.remove(Keys.rootFolderUri)
+        }
     }
 
     private inline fun <reified E : Enum<E>> String?.toEnum(default: E): E =

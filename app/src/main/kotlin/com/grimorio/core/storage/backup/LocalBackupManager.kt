@@ -312,7 +312,9 @@ class LocalBackupManager(
                 ?: throw IllegalArgumentException("Archivio .zip non valido: manifest.json di Grimorio assente")
             val manifest = decodeManifestJson(rawManifest)
 
-            userPreferencesRepository.update { manifest.preferences.toDomain() }
+            userPreferencesRepository.update { current ->
+                manifest.preferences.toDomain().copy(rootFolderUri = current.rootFolderUri)
+            }
 
             var restoredProgress = 0
             val idMap = HashMap<Long, Long>()

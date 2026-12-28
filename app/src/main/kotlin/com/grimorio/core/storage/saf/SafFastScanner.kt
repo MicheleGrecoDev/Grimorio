@@ -49,7 +49,11 @@ class SafFastScanner(
     suspend fun scanLibraryTreeWithCovers(treeUri: Uri): SafTreeScanResult = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val rootDocId = try {
-            DocumentsContract.getTreeDocumentId(treeUri)
+            if (DocumentsContract.isDocumentUri(context, treeUri)) {
+                DocumentsContract.getDocumentId(treeUri)
+            } else {
+                DocumentsContract.getTreeDocumentId(treeUri)
+            }
         } catch (t: Throwable) {
             throw SafPermissionException(
                 "URI della cartella libreria non valido. Seleziona nuovamente la cartella.",
@@ -59,10 +63,12 @@ class SafFastScanner(
 
         val results = ArrayList<ScannedSafDocument>(256)
         val folderCovers = LinkedHashMap<String, Uri>()
+        val visitedDirIds = HashSet<String>(64)
 
         // Iterative queue of (documentId, relativeFolderPath) to prevent recursion stack overflow
         val dirQueue = ArrayDeque<Pair<String, String>>()
         dirQueue.addLast(rootDocId to "")
+        visitedDirIds.add(rootDocId)
 
         while (dirQueue.isNotEmpty()) {
             coroutineContext.ensureActive()
@@ -91,11 +97,15 @@ class SafFastScanner(
                 val sizeCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
                 val modCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
 
-                if (idCol < 0 || nameCol < 0) return@use
+                if (idCol < 0) return@use
 
                 while (c.moveToNext()) {
                     val docId = c.getString(idCol) ?: continue
-                    val rawDisplayName = c.getString(nameCol)?.trim().orEmpty()
+                    val rawDisplayName = if (nameCol >= 0 && !c.isNull(nameCol)) {
+                        c.getString(nameCol)?.trim().orEmpty()
+                    } else {
+                        ""
+                    }
                     val docIdName = docId.substringAfterLast('/').substringAfterLast(':').trim()
                     val displayName = rawDisplayName.ifEmpty { docIdName }
                     if (displayName.isEmpty() || displayName.startsWith('.')) continue
@@ -108,12 +118,14 @@ class SafFastScanner(
 
                     // MIME_TYPE_DIR is checked to traverse subdirectories recursively
                     if (mimeType.equals(DocumentsContract.Document.MIME_TYPE_DIR, ignoreCase = true)) {
-                        val childPath = if (relativePath.isEmpty()) {
-                            displayName
-                        } else {
-                            "$relativePath/$displayName"
+                        if (visitedDirIds.add(docId)) {
+                            val childPath = if (relativePath.isEmpty()) {
+                                displayName
+                            } else {
+                                "$relativePath/$displayName"
+                            }
+                            dirQueue.addLast(docId to childPath)
                         }
-                        dirQueue.addLast(docId to childPath)
                     } else if (isExternalFolderCoverName(displayName) || isExternalFolderCoverName(docIdName)) {
                         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                         val isCoverPreferred = displayName.startsWith("cover.", ignoreCase = true)
@@ -121,15 +133,20 @@ class SafFastScanner(
                             folderCovers[relativePath] = docUri
                         }
                     } else {
-                        // Filter files STRICTLY by case-insensitive filename extension (.cbz, .zip, .cbr, .pdf, .epub) — NEVER by MIME type
-                        val format = BookFormat.fromFileName(displayName)
-                            ?: BookFormat.fromFileName(docIdName)
+                        // Match strictly by case-insensitive filename extension FIRST (.cbz, .zip, .cbr, .pdf, .epub)
+                        // so application/octet-stream or wrong MIME types are never skipped;
+                        // fall back to explicit book MIME types only if a provider stripped extensions from both name and docId.
+                        val formatByDisplay = BookFormat.fromFileName(displayName)
+                        val formatByDocId = if (formatByDisplay == null) BookFormat.fromFileName(docIdName) else null
+                        val format = formatByDisplay
+                            ?: formatByDocId
+                            ?: BookFormat.fromExplicitMimeType(mimeType)
                             ?: continue
 
-                        val effectiveFileName = if (BookFormat.fromFileName(displayName) != null) {
-                            displayName
-                        } else {
-                            docIdName
+                        val effectiveFileName = when {
+                            formatByDisplay != null -> displayName
+                            formatByDocId != null -> docIdName
+                            else -> displayName
                         }
 
                         val size = if (sizeCol >= 0 && !c.isNull(sizeCol)) c.getLong(sizeCol) else 0L
@@ -151,6 +168,8 @@ class SafFastScanner(
                 }
             }
         }
+
+        Log.i(TAG, "SAF scan completed for $treeUri: discovered ${results.size} book files across ${visitedDirIds.size} folders")
 
         SafTreeScanResult(
             documents = results,

@@ -38,11 +38,13 @@ class PfdSeekableByteChannel(
 
     override fun isOpen(): Boolean = open
 
+    @Synchronized
     override fun position(): Long {
         ensureOpen()
         return logicalPosition
     }
 
+    @Synchronized
     override fun position(newPosition: Long): SeekableByteChannel {
         ensureOpen()
         if (newPosition < 0L) {
@@ -57,6 +59,7 @@ class PfdSeekableByteChannel(
         return cachedSize
     }
 
+    @Synchronized
     override fun read(dst: ByteBuffer): Int {
         ensureOpen()
         if (!dst.hasRemaining()) return 0
@@ -104,6 +107,7 @@ class PfdSeekableByteChannel(
 
     override fun truncate(size: Long): SeekableByteChannel = throw NonWritableChannelException()
 
+    @Synchronized
     override fun close() {
         if (!open) return
         open = false

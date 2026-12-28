@@ -8,12 +8,15 @@ import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
 import android.util.LruCache
 import com.github.junrar.Archive
 import com.grimorio.core.model.util.NaturalSortComparator
 import com.grimorio.core.model.util.asNonClosingChannel
 import com.grimorio.core.model.util.isArchiveImageEntry
 import com.grimorio.core.storage.saf.PfdSeekableByteChannel
+import com.grimorio.core.storage.saf.SeekableSafDescriptor
 import com.grimorio.engine.api.NormalizedRect
 import com.grimorio.engine.api.PageDimensions
 import com.grimorio.engine.api.ReaderEngine
@@ -49,6 +52,7 @@ class ComicReaderEngine(
 
     private val archiveMutex = Mutex()
 
+    private var safDescriptor: SeekableSafDescriptor? = null
     private var pfd: ParcelFileDescriptor? = null
     private var pfdChannel: PfdSeekableByteChannel? = null
     private var zipFile: ZipFile? = null
@@ -70,8 +74,8 @@ class ComicReaderEngine(
             closeInternal()
             isClosed = false
 
-            val descriptor = appContext.contentResolver.openFileDescriptor(uri, "r")
-                ?: throw IOException("Impossibile aprire il file tramite SAF (descrittore nullo).")
+            val openedSaf = SeekableSafDescriptor.open(appContext, uri)
+            val descriptor = openedSaf.pfd
 
             try {
                 val seekChannel = PfdSeekableByteChannel(descriptor, closePfdOnClose = false)
@@ -96,6 +100,7 @@ class ComicReaderEngine(
                     }
 
                     val rarPages = ParcelFileDescriptor.dup(descriptor.fileDescriptor).use { dup ->
+                        runCatching { Os.lseek(dup.fileDescriptor, 0L, OsConstants.SEEK_SET) }
                         ParcelFileDescriptor.AutoCloseInputStream(dup).use { stream ->
                             Archive(stream).use { rar ->
                                 rar.fileHeaders
@@ -116,17 +121,27 @@ class ComicReaderEngine(
                         throw IOException("Nessuna pagina immagine valida trovata nell'archivio CBR.")
                     }
 
+                    safDescriptor = openedSaf
                     pfd = descriptor
                     pfdChannel = seekChannel
                     backend = ArchiveBackend.RAR4
                     sortedRarEntryNames = rarPages
                 } else {
-                    seekChannel.position(0L)
-                    val openedZip = ZipFile.Builder()
-                        .setSeekableByteChannel(seekChannel.asNonClosingChannel())
-                        .setUseUnicodeExtraFields(true)
-                        .setIgnoreLocalFileHeader(true)
-                        .get()
+                    val openedZip = runCatching {
+                        seekChannel.position(0L)
+                        ZipFile.Builder()
+                            .setSeekableByteChannel(seekChannel.asNonClosingChannel())
+                            .setUseUnicodeExtraFields(true)
+                            .setIgnoreLocalFileHeader(true)
+                            .get()
+                    }.getOrElse {
+                        seekChannel.position(0L)
+                        ZipFile.Builder()
+                            .setSeekableByteChannel(seekChannel.asNonClosingChannel())
+                            .setUseUnicodeExtraFields(true)
+                            .setIgnoreLocalFileHeader(false)
+                            .get()
+                    }
 
                     val pages = ArrayList<ZipArchiveEntry>()
                     val enumeration = openedZip.entries
@@ -146,6 +161,7 @@ class ComicReaderEngine(
                         throw IOException("Nessuna pagina immagine valida trovata nell'archivio CBZ/ZIP.")
                     }
 
+                    safDescriptor = openedSaf
                     pfd = descriptor
                     pfdChannel = seekChannel
                     zipFile = openedZip
@@ -153,7 +169,7 @@ class ComicReaderEngine(
                     sortedZipEntries = pages
                 }
             } catch (t: Throwable) {
-                runCatching { descriptor.close() }
+                runCatching { openedSaf.close() }
                 throw t
             }
         }
@@ -313,6 +329,8 @@ class ComicReaderEngine(
         var targetBytes: ByteArray? = null
 
         ParcelFileDescriptor.dup(activePfd.fileDescriptor).use { dup ->
+            // CRITICAL: dup() shares the open file description offset in POSIX; seek back to 0 before reading RAR!
+            runCatching { Os.lseek(dup.fileDescriptor, 0L, OsConstants.SEEK_SET) }
             ParcelFileDescriptor.AutoCloseInputStream(dup).use { stream ->
                 Archive(stream).use { rar ->
                     var foundCount = 0
@@ -382,7 +400,8 @@ class ComicReaderEngine(
         zipFile = null
         runCatching { pfdChannel?.close() }
         pfdChannel = null
-        runCatching { pfd?.close() }
+        runCatching { safDescriptor?.close() }
+        safDescriptor = null
         pfd = null
     }
 

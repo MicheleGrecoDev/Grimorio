@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import com.grimorio.core.storage.saf.SeekableSafDescriptor
 import com.grimorio.engine.api.NormalizedRect
 import com.grimorio.engine.api.PageDimensions
 import com.grimorio.engine.api.ReaderEngine
@@ -36,6 +37,7 @@ class PdfReaderEngine(
 
     private val rendererMutex = Mutex()
 
+    private var safDescriptor: SeekableSafDescriptor? = null
     private var pfd: ParcelFileDescriptor? = null
     private var pdfRenderer: PdfRenderer? = null
     private var cachedPageCount: Int = 0
@@ -49,8 +51,8 @@ class PdfReaderEngine(
             closeInternal()
             isClosed = false
 
-            val descriptor = appContext.contentResolver.openFileDescriptor(uri, "r")
-                ?: throw IllegalStateException("Impossibile aprire il PDF in lettura: $uri")
+            val openedSaf = SeekableSafDescriptor.open(appContext, uri)
+            val descriptor = openedSaf.pfd
 
             try {
                 val renderer = PdfRenderer(descriptor)
@@ -58,11 +60,12 @@ class PdfReaderEngine(
                     renderer.close()
                     throw IllegalStateException("Il documento PDF non contiene pagine")
                 }
+                safDescriptor = openedSaf
                 pfd = descriptor
                 pdfRenderer = renderer
                 cachedPageCount = renderer.pageCount
             } catch (t: Throwable) {
-                runCatching { descriptor.close() }
+                runCatching { openedSaf.close() }
                 throw t
             }
         }
@@ -195,7 +198,8 @@ class PdfReaderEngine(
         // and we guard pfd.close() with runCatching for idempotency.
         runCatching { pdfRenderer?.close() }
         pdfRenderer = null
-        runCatching { pfd?.close() }
+        runCatching { safDescriptor?.close() }
+        safDescriptor = null
         pfd = null
     }
 

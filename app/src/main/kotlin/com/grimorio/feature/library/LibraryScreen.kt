@@ -2,6 +2,7 @@ package com.grimorio.feature.library
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
@@ -112,7 +113,6 @@ import com.grimorio.core.model.LibraryFolderGroup
 import com.grimorio.core.model.LibraryItem
 import com.grimorio.core.model.ReadingStatus
 import com.grimorio.core.model.util.NaturalSortComparator
-import com.grimorio.core.storage.saf.GrimorioOpenDocumentTreeContract
 import com.grimorio.feature.settings.SettingsViewModel
 import com.grimorio.feature.settings.UpdateReleaseBottomSheet
 import com.grimorio.feature.settings.UpdaterUiState
@@ -152,7 +152,7 @@ fun LibraryRoute(
     val readableRootFolderPath by updaterViewModel.readableRootFolderPath.collectAsStateWithLifecycle()
 
     val rootFolderPickerLauncher = rememberLauncherForActivityResult(
-        contract = GrimorioOpenDocumentTreeContract(),
+        contract = ActivityResultContracts.OpenDocumentTree(),
         onResult = updaterViewModel::onRootLibraryFolderChanged,
     )
 

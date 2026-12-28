@@ -9,6 +9,8 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
 import com.github.junrar.Archive
 import com.github.junrar.rarfile.FileHeader
 import com.grimorio.core.metadata.EpubOpfParser
@@ -271,6 +273,7 @@ class CoverCacheManager(
             return decodeFirstArchiveImage(pfd)
         }
         return ParcelFileDescriptor.dup(pfd.fileDescriptor).use { dupPfd ->
+            runCatching { Os.lseek(dupPfd.fileDescriptor, 0L, OsConstants.SEEK_SET) }
             ParcelFileDescriptor.AutoCloseInputStream(dupPfd).use { inputStream ->
                 Archive(inputStream).use { archive ->
                     val headers = archive.fileHeaders
@@ -293,6 +296,7 @@ class CoverCacheManager(
 
     private fun countRarImageEntries(pfd: ParcelFileDescriptor): Int? = runCatching {
         ParcelFileDescriptor.dup(pfd.fileDescriptor).use { dupPfd ->
+            runCatching { Os.lseek(dupPfd.fileDescriptor, 0L, OsConstants.SEEK_SET) }
             ParcelFileDescriptor.AutoCloseInputStream(dupPfd).use { inputStream ->
                 Archive(inputStream).use { archive ->
                     archive.fileHeaders

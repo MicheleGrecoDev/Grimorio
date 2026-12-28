@@ -2,6 +2,7 @@ package com.grimorio.core.storage.sync
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import com.grimorio.core.database.dao.LibraryDao
 import com.grimorio.core.database.dao.ReadingProgressDao
 import com.grimorio.core.database.entity.LibraryItemEntity
@@ -15,6 +16,7 @@ import com.grimorio.core.storage.hash.PartialFileHasher
 import com.grimorio.core.storage.preferences.LibraryPreferencesRepository
 import com.grimorio.core.storage.saf.SafFastScanner
 import com.grimorio.core.storage.saf.ScannedSafDocument
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -41,7 +43,11 @@ data class DifferentialScanSummary(
 /**
  * Non-destructive differential library synchronizer executing on `Dispatchers.IO`.
  *
- * Inserts/updates Room rows immediately per file so Home updates reactively in real time.
+ * Uses a fast two-stage pipeline so Home updates almost instantaneously:
+ * - Stage 1 (Fast Indexing): Inserts newly discovered documents into Room immediately using
+ *   `SmartFilenameParser` (preserving relinking by partial hash when old entries are missing).
+ * - Stage 2 (Enrichment): Extracts embedded metadata (`ComicInfo.xml`, PDF `/Info`, EPUB `.opf`),
+ *   renders WebP cover thumbnails, and populates total page counts in the background.
  */
 class DifferentialLibraryScanner(
     private val context: Context,
@@ -56,17 +62,31 @@ class DifferentialLibraryScanner(
 ) {
     private val scanMutex = Mutex()
 
+    private data class PendingEnrichment(
+        val itemId: Long,
+        val doc: ScannedSafDocument,
+        val isUserEdited: Boolean,
+        val existingCoverPath: String?,
+        val fallbackFolderCoverPath: String?,
+        val preferExternalCoverPath: String?,
+        val precomputedHash: String?,
+    )
+
     suspend fun synchronize(
         treeUri: Uri,
+        clearOutsideNewRoot: Boolean = false,
         onProgress: suspend (ScanProgressUpdate) -> Unit = {},
     ): DifferentialScanSummary = scanMutex.withLock {
         withContext(Dispatchers.IO) {
             val scanResult = safFastScanner.scanLibraryTreeWithCovers(treeUri)
             val discoveredDocs = scanResult.documents
             val docsPerFolder = discoveredDocs.groupingBy { it.folderPath }.eachCount()
+
             val cachedFolderCovers = HashMap<String, String>()
             for ((folderPath, coverUri) in scanResult.folderCoverUris) {
-                coverCacheManager.cacheExternalFolderCover(folderPath, coverUri)?.let { cachedPath ->
+                runCatching {
+                    coverCacheManager.cacheExternalFolderCover(folderPath, coverUri)
+                }.getOrNull()?.let { cachedPath ->
                     cachedFolderCovers[folderPath] = cachedPath
                 }
             }
@@ -84,7 +104,9 @@ class DifferentialLibraryScanner(
                 }
             }
 
-            val retainedSnapshotIds = HashSet<Long>(allSnapshots.size)
+            val retainedSnapshotIds = HashSet<Long>(allSnapshots.size + discoveredDocs.size)
+            val pendingEnrichments = ArrayList<PendingEnrichment>(discoveredDocs.size)
+
             var unchangedSkipped = 0
             var insertedCount = 0
             var updatedCount = 0
@@ -92,20 +114,15 @@ class DifferentialLibraryScanner(
             var corruptedCount = 0
 
             val total = discoveredDocs.size
-            discoveredDocs.forEachIndexed { index, doc ->
+
+            // ── STAGE 1: Fast Room insertion / relinking so Home populates immediately ──
+            for (doc in discoveredDocs) {
                 coroutineContext.ensureActive()
-                onProgress(
-                    ScanProgressUpdate(
-                        processedCount = index + 1,
-                        totalCount = total,
-                        currentFileName = doc.fileName,
-                    ),
-                )
 
                 val folderCoverPath = cachedFolderCovers[doc.folderPath]
                 val preferExternalCover = folderCoverPath?.takeIf { (docsPerFolder[doc.folderPath] ?: 0) == 1 }
-
                 val matchedByUri = existingByUri[doc.uriString]
+
                 try {
                     if (matchedByUri != null) {
                         retainedSnapshotIds.add(matchedByUri.id)
@@ -123,42 +140,126 @@ class DifferentialLibraryScanner(
 
                         if (isUnchanged) {
                             unchangedSkipped++
-                            return@forEachIndexed
+                        } else {
+                            pendingEnrichments.add(
+                                PendingEnrichment(
+                                    itemId = matchedByUri.id,
+                                    doc = doc,
+                                    isUserEdited = matchedByUri.isUserEdited,
+                                    existingCoverPath = matchedByUri.coverCachePath,
+                                    fallbackFolderCoverPath = folderCoverPath,
+                                    preferExternalCoverPath = preferExternalCover,
+                                    precomputedHash = matchedByUri.partialHash.takeIf { it.isNotBlank() },
+                                ),
+                            )
+                            updatedCount++
+                        }
+                    } else {
+                        // Only compute quick partial hash upfront if there are missing snapshots to relink
+                        val quickHash = if (missingCandidatesByHash.isNotEmpty()) {
+                            runCatching {
+                                context.contentResolver.openFileDescriptor(doc.uri, "r")?.use { pfd ->
+                                    partialFileHasher.compute(pfd, fallbackSize = doc.fileSize)
+                                }
+                            }.getOrNull().orEmpty()
+                        } else {
+                            ""
                         }
 
-                        val hadError = processModifiedExistingDocument(
-                            doc = doc,
-                            existing = matchedByUri,
-                            fallbackFolderCoverPath = folderCoverPath,
-                            preferExternalCoverPath = preferExternalCover,
-                        )
-                        if (hadError) corruptedCount++
-                        updatedCount++
-                    } else {
-                        val outcome = processNewOrMovedDocument(
-                            doc = doc,
-                            missingCandidatesByHash = missingCandidatesByHash,
-                            fallbackFolderCoverPath = folderCoverPath,
-                            preferExternalCoverPath = preferExternalCover,
-                        )
-                        if (outcome.hasError) corruptedCount++
-                        if (outcome.relinkedSnapshotId != null) {
-                            retainedSnapshotIds.add(outcome.relinkedSnapshotId)
-                            relinkedMovedCount++
+                        val movedTarget = if (quickHash.isNotBlank()) {
+                            missingCandidatesByHash[quickHash]?.removeFirstOrNull()
                         } else {
-                            insertedCount++
+                            null
+                        }
+
+                        if (movedTarget != null) {
+                            retainedSnapshotIds.add(movedTarget.id)
+                            relinkedMovedCount++
+                            // Relink URI immediately so it is clickable right away
+                            libraryDao.updateSystemAttributesPreservingEdits(
+                                id = movedTarget.id,
+                                uri = doc.uriString,
+                                partialHash = quickHash,
+                                fileName = doc.fileName,
+                                fileSize = doc.fileSize,
+                                lastModified = doc.lastModified,
+                                folderPath = doc.folderPath,
+                                fallbackCoverCachePath = preferExternalCover ?: folderCoverPath,
+                                hasError = false,
+                            )
+                            pendingEnrichments.add(
+                                PendingEnrichment(
+                                    itemId = movedTarget.id,
+                                    doc = doc,
+                                    isUserEdited = movedTarget.isUserEdited,
+                                    existingCoverPath = movedTarget.coverCachePath,
+                                    fallbackFolderCoverPath = folderCoverPath,
+                                    preferExternalCoverPath = preferExternalCover,
+                                    precomputedHash = quickHash,
+                                ),
+                            )
+                        } else {
+                            // Insert immediately via SmartFilenameParser so Home renders instantly!
+                            val parsed = smartFilenameParser.parse(doc.fileName, doc.folderPath, doc.format)
+                            val category = parsed.suggestedCategory
+                                ?: smartFilenameParser.inferCategory(doc.fileName, doc.folderPath, doc.format)
+
+                            val existingInDb = libraryDao.findByUri(doc.uriString)
+                            val itemId = if (existingInDb != null) {
+                                retainedSnapshotIds.add(existingInDb.id)
+                                existingInDb.id
+                            } else {
+                                val newId = libraryDao.insertItem(
+                                    LibraryItemEntity(
+                                        uri = doc.uriString,
+                                        partialHash = quickHash,
+                                        fileName = doc.fileName,
+                                        fileSize = doc.fileSize,
+                                        lastModified = doc.lastModified,
+                                        format = doc.format,
+                                        folderPath = doc.folderPath,
+                                        title = parsed.title,
+                                        author = parsed.author,
+                                        seriesName = parsed.seriesName,
+                                        volumeNumber = parsed.volumeNumber,
+                                        category = category,
+                                        coverCachePath = preferExternalCover ?: folderCoverPath,
+                                        isUserEdited = false,
+                                        hasError = false,
+                                    ),
+                                )
+                                retainedSnapshotIds.add(newId)
+                                insertedCount++
+                                newId
+                            }
+
+                            pendingEnrichments.add(
+                                PendingEnrichment(
+                                    itemId = itemId,
+                                    doc = doc,
+                                    isUserEdited = existingInDb?.isUserEdited ?: false,
+                                    existingCoverPath = existingInDb?.coverCachePath,
+                                    fallbackFolderCoverPath = folderCoverPath,
+                                    preferExternalCoverPath = preferExternalCover,
+                                    precomputedHash = quickHash.takeIf { it.isNotBlank() },
+                                ),
+                            )
                         }
                     }
-                } catch (ce: kotlinx.coroutines.CancellationException) {
+                } catch (ce: CancellationException) {
                     throw ce
-                } catch (_: Throwable) {
-                    // Isolate individual file failures so one unreadable/corrupt file never aborts the whole scan
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Stage 1 failed for ${doc.fileName} (${doc.uriString})", t)
                     corruptedCount++
                 }
             }
 
             // Clean DB entries for files no longer present anywhere in the active root directory
-            val staleSnapshots = allSnapshots.filter { it.id !in retainedSnapshotIds }
+            // (If clearOutsideNewRoot is true or files were deleted, this removes stale rows safely without SQLite LIKE bugs)
+            val staleSnapshots = allSnapshots.filter { snap ->
+                snap.id !in retainedSnapshotIds &&
+                    (clearOutsideNewRoot || !snap.uri.startsWith("grimorio-backup://"))
+            }
             if (staleSnapshots.isNotEmpty()) {
                 libraryDao.deleteItemsSafely(staleSnapshots.map { it.id })
                 val activeCoverPaths = libraryDao.getAllScanSnapshots()
@@ -167,6 +268,28 @@ class DifferentialLibraryScanner(
                     if (stale.coverCachePath != null && stale.coverCachePath !in activeCoverPaths) {
                         coverCacheManager.deleteAutoCoverIfOrphan(stale.coverCachePath)
                     }
+                }
+            }
+
+            // ── STAGE 2: Enrich metadata, WebP cover thumbnails, partial hashes & page counts ──
+            val enrichTotal = pendingEnrichments.size
+            pendingEnrichments.forEachIndexed { idx, task ->
+                coroutineContext.ensureActive()
+                onProgress(
+                    ScanProgressUpdate(
+                        processedCount = idx + 1,
+                        totalCount = enrichTotal,
+                        currentFileName = task.doc.fileName,
+                    ),
+                )
+                try {
+                    val hadError = enrichIndexedDocument(task)
+                    if (hadError) corruptedCount++
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Stage 2 enrichment failed for ${task.doc.fileName}", t)
+                    corruptedCount++
                 }
             }
 
@@ -181,6 +304,93 @@ class DifferentialLibraryScanner(
                 removedCount = staleSnapshots.size,
                 corruptedCount = corruptedCount,
             )
+        }
+    }
+
+    private suspend fun enrichIndexedDocument(task: PendingEnrichment): Boolean {
+        val doc = task.doc
+        val pfd = runCatching { context.contentResolver.openFileDescriptor(doc.uri, "r") }
+            .onFailure { Log.w(TAG, "openFileDescriptor failed for ${doc.fileName}", it) }
+            .getOrNull()
+
+        if (pfd == null) {
+            libraryDao.markItemError(task.itemId, hasError = true)
+            return true
+        }
+
+        return pfd.use { descriptor ->
+            val computedHash = task.precomputedHash?.takeIf { it.isNotBlank() }
+                ?: runCatching {
+                    partialFileHasher.compute(descriptor, fallbackSize = doc.fileSize)
+                }.getOrDefault("")
+
+            val metadata = runCatching {
+                metadataExtractor.extract(descriptor, doc.fileName, doc.folderPath, doc.format)
+            }.getOrElse {
+                smartFilenameParser.parse(doc.fileName, doc.folderPath, doc.format)
+            }
+
+            val coverResult = runCatching {
+                coverCacheManager.extractCoverAndPageCount(
+                    pfd = descriptor,
+                    partialHash = computedHash.ifBlank { doc.fileName.hashCode().toString() },
+                    format = doc.format,
+                    fallbackCoverPath = task.fallbackFolderCoverPath,
+                    preferExternalCoverPath = task.preferExternalCoverPath,
+                )
+            }.onFailure { Log.w(TAG, "Cover extraction failed for ${doc.fileName}", it) }
+                .getOrNull()
+
+            if (task.isUserEdited) {
+                val fallbackCover = if (coverCacheManager.isCoverCached(task.existingCoverPath)) {
+                    task.existingCoverPath
+                } else {
+                    coverResult?.coverCachePath
+                }
+                libraryDao.updateSystemAttributesPreservingEdits(
+                    id = task.itemId,
+                    uri = doc.uriString,
+                    partialHash = computedHash,
+                    fileName = doc.fileName,
+                    fileSize = doc.fileSize,
+                    lastModified = doc.lastModified,
+                    folderPath = doc.folderPath,
+                    fallbackCoverCachePath = fallbackCover,
+                    hasError = false,
+                )
+            } else {
+                val category = metadata.suggestedCategory
+                    ?: smartFilenameParser.inferCategory(doc.fileName, doc.folderPath, doc.format)
+
+                val coverPath = if (task.preferExternalCoverPath == null && coverCacheManager.isCoverCached(task.existingCoverPath)) {
+                    task.existingCoverPath
+                } else {
+                    coverResult?.coverCachePath
+                }
+
+                libraryDao.updateScannedItemIfUnedited(
+                    id = task.itemId,
+                    uri = doc.uriString,
+                    partialHash = computedHash,
+                    fileName = doc.fileName,
+                    fileSize = doc.fileSize,
+                    lastModified = doc.lastModified,
+                    folderPath = doc.folderPath,
+                    title = metadata.title,
+                    author = metadata.author,
+                    seriesName = metadata.seriesName,
+                    volumeNumber = metadata.volumeNumber,
+                    category = category,
+                    coverCachePath = coverPath,
+                    hasError = false,
+                )
+            }
+
+            seedTotalPagesIfMissing(
+                itemId = task.itemId,
+                detectedTotalPages = coverResult?.detectedPageCount ?: metadata.pageCount,
+            )
+            false
         }
     }
 
@@ -204,225 +414,7 @@ class DifferentialLibraryScanner(
         }
     }
 
-    private suspend fun processModifiedExistingDocument(
-        doc: ScannedSafDocument,
-        existing: LibraryScanSnapshot,
-        fallbackFolderCoverPath: String?,
-        preferExternalCoverPath: String?,
-    ): Boolean {
-        val pfd = runCatching { context.contentResolver.openFileDescriptor(doc.uri, "r") }.getOrNull()
-        if (pfd == null) {
-            libraryDao.markItemError(existing.id, hasError = true)
-            return true
-        }
-
-        return pfd.use { descriptor ->
-            val hash = runCatching {
-                partialFileHasher.compute(descriptor, fallbackSize = doc.fileSize)
-            }.getOrDefault(existing.partialHash)
-
-            val metadata = runCatching {
-                metadataExtractor.extract(descriptor, doc.fileName, doc.folderPath, doc.format)
-            }.getOrElse {
-                smartFilenameParser.parse(doc.fileName, doc.folderPath, doc.format)
-            }
-
-            val coverResult = runCatching {
-                coverCacheManager.extractCoverAndPageCount(
-                    pfd = descriptor,
-                    partialHash = hash,
-                    format = doc.format,
-                    fallbackCoverPath = fallbackFolderCoverPath,
-                    preferExternalCoverPath = preferExternalCoverPath,
-                )
-            }.getOrNull()
-
-            if (existing.isUserEdited) {
-                val fallbackCover = if (coverCacheManager.isCoverCached(existing.coverCachePath)) {
-                    existing.coverCachePath
-                } else {
-                    coverResult?.coverCachePath
-                }
-                libraryDao.updateSystemAttributesPreservingEdits(
-                    id = existing.id,
-                    uri = doc.uriString,
-                    partialHash = hash,
-                    fileName = doc.fileName,
-                    fileSize = doc.fileSize,
-                    lastModified = doc.lastModified,
-                    folderPath = doc.folderPath,
-                    fallbackCoverCachePath = fallbackCover,
-                    hasError = false,
-                )
-            } else {
-                val category = metadata.suggestedCategory
-                    ?: smartFilenameParser.inferCategory(doc.fileName, doc.folderPath, doc.format)
-
-                libraryDao.updateScannedItemIfUnedited(
-                    id = existing.id,
-                    uri = doc.uriString,
-                    partialHash = hash,
-                    fileName = doc.fileName,
-                    fileSize = doc.fileSize,
-                    lastModified = doc.lastModified,
-                    folderPath = doc.folderPath,
-                    title = metadata.title,
-                    author = metadata.author,
-                    seriesName = metadata.seriesName,
-                    volumeNumber = metadata.volumeNumber,
-                    category = category,
-                    coverCachePath = coverResult?.coverCachePath,
-                    hasError = false,
-                )
-            }
-
-            seedTotalPagesIfMissing(
-                itemId = existing.id,
-                detectedTotalPages = coverResult?.detectedPageCount ?: metadata.pageCount,
-            )
-            false
-        }
-    }
-
-    private data class NewOrMovedOutcome(
-        val relinkedSnapshotId: Long?,
-        val hasError: Boolean,
-    )
-
-    private suspend fun processNewOrMovedDocument(
-        doc: ScannedSafDocument,
-        missingCandidatesByHash: HashMap<String, ArrayDeque<LibraryScanSnapshot>>,
-        fallbackFolderCoverPath: String?,
-        preferExternalCoverPath: String?,
-    ): NewOrMovedOutcome {
-        val pfd = runCatching { context.contentResolver.openFileDescriptor(doc.uri, "r") }.getOrNull()
-        if (pfd == null) {
-            val fallback = smartFilenameParser.parse(doc.fileName, doc.folderPath, doc.format)
-            val category = fallback.suggestedCategory
-                ?: smartFilenameParser.inferCategory(doc.fileName, doc.folderPath, doc.format)
-            libraryDao.insertItem(
-                LibraryItemEntity(
-                    uri = doc.uriString,
-                    partialHash = "",
-                    fileName = doc.fileName,
-                    fileSize = doc.fileSize,
-                    lastModified = doc.lastModified,
-                    format = doc.format,
-                    folderPath = doc.folderPath,
-                    title = fallback.title,
-                    author = fallback.author,
-                    seriesName = fallback.seriesName,
-                    volumeNumber = fallback.volumeNumber,
-                    category = category,
-                    coverCachePath = fallbackFolderCoverPath,
-                    isUserEdited = false,
-                    hasError = true,
-                ),
-            )
-            return NewOrMovedOutcome(relinkedSnapshotId = null, hasError = true)
-        }
-
-        return pfd.use { descriptor ->
-            val computedHash = runCatching {
-                partialFileHasher.compute(descriptor, fallbackSize = doc.fileSize)
-            }.getOrDefault("")
-
-            val movedTarget = if (computedHash.isNotBlank()) {
-                missingCandidatesByHash[computedHash]?.removeFirstOrNull()
-            } else {
-                null
-            }
-
-            val metadata = runCatching {
-                metadataExtractor.extract(descriptor, doc.fileName, doc.folderPath, doc.format)
-            }.getOrElse {
-                smartFilenameParser.parse(doc.fileName, doc.folderPath, doc.format)
-            }
-
-            val coverResult = runCatching {
-                coverCacheManager.extractCoverAndPageCount(
-                    pfd = descriptor,
-                    partialHash = computedHash.ifBlank { doc.fileName.hashCode().toString() },
-                    format = doc.format,
-                    fallbackCoverPath = fallbackFolderCoverPath,
-                    preferExternalCoverPath = preferExternalCoverPath,
-                )
-            }.getOrNull()
-
-            val detectedPages = coverResult?.detectedPageCount ?: metadata.pageCount
-
-            if (movedTarget != null) {
-                if (movedTarget.isUserEdited) {
-                    val fallbackCover = if (coverCacheManager.isCoverCached(movedTarget.coverCachePath)) {
-                        movedTarget.coverCachePath
-                    } else {
-                        coverResult?.coverCachePath
-                    }
-                    libraryDao.updateSystemAttributesPreservingEdits(
-                        id = movedTarget.id,
-                        uri = doc.uriString,
-                        partialHash = computedHash,
-                        fileName = doc.fileName,
-                        fileSize = doc.fileSize,
-                        lastModified = doc.lastModified,
-                        folderPath = doc.folderPath,
-                        fallbackCoverCachePath = fallbackCover,
-                        hasError = false,
-                    )
-                } else {
-                    val coverPath = if (preferExternalCoverPath == null && coverCacheManager.isCoverCached(movedTarget.coverCachePath)) {
-                        movedTarget.coverCachePath
-                    } else {
-                        coverResult?.coverCachePath
-                    }
-                    val category = metadata.suggestedCategory
-                        ?: smartFilenameParser.inferCategory(doc.fileName, doc.folderPath, doc.format)
-
-                    libraryDao.updateScannedItemIfUnedited(
-                        id = movedTarget.id,
-                        uri = doc.uriString,
-                        partialHash = computedHash,
-                        fileName = doc.fileName,
-                        fileSize = doc.fileSize,
-                        lastModified = doc.lastModified,
-                        folderPath = doc.folderPath,
-                        title = metadata.title,
-                        author = metadata.author,
-                        seriesName = metadata.seriesName,
-                        volumeNumber = metadata.volumeNumber,
-                        category = category,
-                        coverCachePath = coverPath,
-                        hasError = false,
-                    )
-                }
-                seedTotalPagesIfMissing(movedTarget.id, detectedPages)
-                NewOrMovedOutcome(relinkedSnapshotId = movedTarget.id, hasError = false)
-            } else {
-                val category = metadata.suggestedCategory
-                    ?: smartFilenameParser.inferCategory(doc.fileName, doc.folderPath, doc.format)
-
-                val insertedId = libraryDao.insertItem(
-                    LibraryItemEntity(
-                        uri = doc.uriString,
-                        partialHash = computedHash,
-                        fileName = doc.fileName,
-                        fileSize = doc.fileSize,
-                        lastModified = doc.lastModified,
-                        format = doc.format,
-                        folderPath = doc.folderPath,
-                        title = metadata.title,
-                        author = metadata.author,
-                        seriesName = metadata.seriesName,
-                        volumeNumber = metadata.volumeNumber,
-                        category = category,
-                        coverCachePath = coverResult?.coverCachePath,
-                        isUserEdited = false,
-                        hasError = false,
-                    ),
-                )
-                seedTotalPagesIfMissing(insertedId, detectedPages)
-                NewOrMovedOutcome(relinkedSnapshotId = null, hasError = false)
-            }
-        }
+    companion object {
+        private const val TAG = "DiffLibraryScanner"
     }
 }

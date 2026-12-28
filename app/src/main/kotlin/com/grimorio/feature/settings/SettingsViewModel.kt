@@ -17,7 +17,9 @@ import com.grimorio.core.updater.DownloadProgress
 import com.grimorio.core.updater.GitHubUpdaterRepository
 import com.grimorio.core.updater.UpdateCheckResult
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,12 +68,14 @@ class SettingsViewModel(
         if (newTreeUri == null) return
         viewModelScope.launch {
             runCatching {
-                libraryPreferencesRepository.persistRootFolderUri(newTreeUri)
-                syncScheduler.enqueueImmediateSync(
-                    treeUri = newTreeUri,
-                    replaceExisting = true,
-                    clearOutsideNewRoot = true,
-                )
+                withContext(NonCancellable) {
+                    libraryPreferencesRepository.persistRootFolderUri(newTreeUri)
+                    syncScheduler.enqueueImmediateSync(
+                        treeUri = newTreeUri,
+                        replaceExisting = true,
+                        clearOutsideNewRoot = true,
+                    )
+                }
             }.onSuccess {
                 _updaterState.update {
                     it.copy(

@@ -129,9 +129,6 @@ fun ZoomableReaderPage(
 
     DisposableEffect(documentKey, pageIndex) {
         onDispose {
-            highResTile?.bitmap?.let { bmp ->
-                if (!bmp.isRecycled) bmp.recycle()
-            }
             highResTile = null
         }
     }
@@ -162,9 +159,6 @@ fun ZoomableReaderPage(
         // High-resolution subsampled region tile loader when zoomed in
         LaunchedEffect(isCurrentPage, scale, offsetX, offsetY, contentSize) {
             if (!isCurrentPage || scale < HIGH_RES_TILE_THRESHOLD || contentSize.first <= 0f || contentSize.second <= 0f) {
-                highResTile?.bitmap?.let { bmp ->
-                    if (!bmp.isRecycled) bmp.recycle()
-                }
                 highResTile = null
                 return@LaunchedEffect
             }
@@ -197,13 +191,7 @@ fun ZoomableReaderPage(
                 )
             }.getOrNull() ?: return@LaunchedEffect
 
-            val previous = highResTile
             highResTile = HighResZoomTile(bitmap = rendered, cropRect = crop)
-            previous?.bitmap?.let { oldBmp ->
-                if (oldBmp !== rendered && !oldBmp.isRecycled) {
-                    oldBmp.recycle()
-                }
-            }
         }
 
         val contentScale = when (effectiveScaleType) {

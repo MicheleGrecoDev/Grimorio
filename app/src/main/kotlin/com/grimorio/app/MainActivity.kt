@@ -1,5 +1,6 @@
 package com.grimorio.app
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.KeyEvent
@@ -20,14 +21,20 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.grimorio.app.di.AppContainer
 import com.grimorio.app.di.LocalAppContainer
+import com.grimorio.app.navigation.ExternalDocumentRequest
 import com.grimorio.app.navigation.GrimorioNavHost
 import com.grimorio.app.ui.theme.GrimorioExpressiveTheme
 import com.grimorio.app.ui.theme.resolveDarkTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.util.concurrent.atomic.AtomicLong
 
 class MainActivity : ComponentActivity() {
 
     private val appContainer: AppContainer
         get() = (application as GrimorioApplication).container
+
+    private val externalRequestCounter = AtomicLong(0L)
+    private val pendingExternalDocument = MutableStateFlow<ExternalDocumentRequest?>(null)
 
     private val mainViewModel: MainViewModel by viewModels {
         viewModelFactory {
@@ -50,10 +57,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        if (savedInstanceState == null) {
+            handleIncomingViewIntent(intent)
+        }
+
         setContent {
             val userPreferences by appContainer.userPreferencesRepository.preferences
                 .collectAsStateWithLifecycle()
             val isDark = resolveDarkTheme(userPreferences.themeMode)
+            val externalDocument by pendingExternalDocument.collectAsStateWithLifecycle()
 
             // Icone delle barre di sistema coerenti col tema scelto nell'app (non solo con quello di sistema).
             DisposableEffect(isDark) {
@@ -70,12 +82,40 @@ class MainActivity : ComponentActivity() {
                     when (val state = startupState) {
                         AppStartupState.Loading -> Box(modifier = Modifier.fillMaxSize())
                         is AppStartupState.Ready -> {
-                            GrimorioNavHost(startOnLibrary = state.hasConfiguredLibrary)
+                            GrimorioNavHost(
+                                startOnLibrary = state.hasConfiguredLibrary,
+                                pendingExternalDocument = externalDocument,
+                                onConsumeExternalDocument = { requestId ->
+                                    if (pendingExternalDocument.value?.requestId == requestId) {
+                                        pendingExternalDocument.value = null
+                                    }
+                                },
+                            )
                         }
                     }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingViewIntent(intent)
+    }
+
+    private fun handleIncomingViewIntent(incoming: Intent?) {
+        if (incoming == null) return
+        if ((incoming.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        if (incoming.action != Intent.ACTION_VIEW) return
+        val uri = incoming.data ?: return
+
+        val resolvedMimeType = incoming.type ?: runCatching { contentResolver.getType(uri) }.getOrNull()
+        pendingExternalDocument.value = ExternalDocumentRequest(
+            requestId = externalRequestCounter.incrementAndGet(),
+            uriString = uri.toString(),
+            mimeType = resolvedMimeType,
+        )
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

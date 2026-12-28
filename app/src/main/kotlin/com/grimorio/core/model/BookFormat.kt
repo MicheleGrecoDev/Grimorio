@@ -24,5 +24,34 @@ enum class BookFormat(val extensions: Set<String>) {
             val ext = trimmed.substringAfterLast('.', missingDelimiterValue = "")
             return if (ext.isEmpty()) null else fromExtension(ext)
         }
+
+        /**
+         * Matches explicit book/comic MIME types only (never generic zip/octet-stream).
+         * Used as a secondary fallback in SAF scanning if a provider strips file extensions.
+         */
+        fun fromExplicitMimeType(mimeType: String?): BookFormat? {
+            val normalized = mimeType?.substringBefore(';')?.trim()?.lowercase() ?: return null
+            return when (normalized) {
+                "application/pdf" -> PDF
+                "application/epub+zip", "application/epub" -> EPUB
+                "application/vnd.comicbook+zip", "application/x-cbz" -> CBZ
+                "application/vnd.comicbook-rar", "application/x-cbr" -> CBR
+                else -> null
+            }
+        }
+
+        /**
+         * Matches all supported book/archive MIME types (including ZIP/RAR),
+         * used when resolving external "Open with Grimorio" intents.
+         */
+        fun fromMimeType(mimeType: String?): BookFormat? {
+            fromExplicitMimeType(mimeType)?.let { return it }
+            val normalized = mimeType?.substringBefore(';')?.trim()?.lowercase() ?: return null
+            return when (normalized) {
+                "application/zip", "application/x-zip-compressed" -> ZIP
+                "application/x-rar-compressed", "application/vnd.rar" -> CBR
+                else -> null
+            }
+        }
     }
 }

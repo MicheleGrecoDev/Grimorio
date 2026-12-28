@@ -20,6 +20,7 @@ import com.grimorio.app.R
 import com.grimorio.core.metadata.EpubOpfParser
 import com.grimorio.core.model.util.asNonClosingChannel
 import com.grimorio.core.storage.saf.PfdSeekableByteChannel
+import com.grimorio.core.storage.saf.SeekableSafDescriptor
 import com.grimorio.engine.api.NormalizedRect
 import com.grimorio.engine.api.PageDimensions
 import com.grimorio.engine.api.ReaderEngine
@@ -73,6 +74,7 @@ class EpubReaderEngine(
     )
 
     private val engineMutex = Mutex()
+    private var safDescriptor: SeekableSafDescriptor? = null
     private var pfd: ParcelFileDescriptor? = null
     private var pfdChannel: PfdSeekableByteChannel? = null
     private var zipFile: ZipFile? = null
@@ -97,18 +99,26 @@ class EpubReaderEngine(
             closeInternal()
             isClosed = false
 
-            val descriptor = appContext.contentResolver.openFileDescriptor(uri, "r")
-                ?: throw IllegalStateException("Impossibile aprire il file EPUB in lettura: $uri")
+            val openedSaf = SeekableSafDescriptor.open(appContext, uri)
+            val descriptor = openedSaf.pfd
 
             try {
                 val rawChannel = PfdSeekableByteChannel(descriptor, closePfdOnClose = false)
-                rawChannel.position(0L)
-
-                val openedZip = ZipFile.Builder()
-                    .setSeekableByteChannel(rawChannel.asNonClosingChannel())
-                    .setUseUnicodeExtraFields(true)
-                    .setIgnoreLocalFileHeader(true)
-                    .get()
+                val openedZip = runCatching {
+                    rawChannel.position(0L)
+                    ZipFile.Builder()
+                        .setSeekableByteChannel(rawChannel.asNonClosingChannel())
+                        .setUseUnicodeExtraFields(true)
+                        .setIgnoreLocalFileHeader(true)
+                        .get()
+                }.getOrElse {
+                    rawChannel.position(0L)
+                    ZipFile.Builder()
+                        .setSeekableByteChannel(rawChannel.asNonClosingChannel())
+                        .setUseUnicodeExtraFields(true)
+                        .setIgnoreLocalFileHeader(false)
+                        .get()
+                }
 
                 val pkg = opfParser.parsePackageStructure(openedZip)
                     ?: run {
@@ -124,12 +134,13 @@ class EpubReaderEngine(
                     throw IllegalStateException("Nessun capitolo leggibile trovato nell'EPUB")
                 }
 
+                safDescriptor = openedSaf
                 pfd = descriptor
                 pfdChannel = rawChannel
                 zipFile = openedZip
                 pages = builtPages
             } catch (t: Throwable) {
-                runCatching { descriptor.close() }
+                runCatching { openedSaf.close() }
                 throw t
             }
         }
@@ -637,7 +648,8 @@ class EpubReaderEngine(
         zipFile = null
         runCatching { pfdChannel?.close() }
         pfdChannel = null
-        runCatching { pfd?.close() }
+        runCatching { safDescriptor?.close() }
+        safDescriptor = null
         pfd = null
     }
 

@@ -11,6 +11,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -20,9 +22,17 @@ import com.grimorio.app.ui.theme.LocalReduceMotion
 import com.grimorio.feature.details.DetailsRoute
 import com.grimorio.feature.library.LibraryRoute
 import com.grimorio.feature.onboarding.OnboardingRoute
+import com.grimorio.feature.reader.ExternalReaderRoute
 import com.grimorio.feature.reader.ReaderRoute
 import com.grimorio.feature.settings.SettingsRoute
 import kotlinx.serialization.Serializable
+
+@Immutable
+data class ExternalDocumentRequest(
+    val requestId: Long,
+    val uriString: String,
+    val mimeType: String? = null,
+)
 
 @Serializable
 data object OnboardingDestination
@@ -45,16 +55,39 @@ data class ReaderDestination(
     val initialPage: Int = -1,
 )
 
+@Serializable
+data class ExternalReaderDestination(
+    val uriString: String,
+    val mimeType: String? = null,
+    val requestId: Long = 0L,
+)
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun GrimorioNavHost(
     startOnLibrary: Boolean,
+    pendingExternalDocument: ExternalDocumentRequest? = null,
+    onConsumeExternalDocument: (Long) -> Unit = {},
     navController: NavHostController = rememberNavController(),
 ) {
     val startDestination: Any = if (startOnLibrary) {
         LibraryDestination
     } else {
         OnboardingDestination
+    }
+
+    LaunchedEffect(pendingExternalDocument?.requestId) {
+        val request = pendingExternalDocument ?: return@LaunchedEffect
+        onConsumeExternalDocument(request.requestId)
+        navController.navigate(
+            ExternalReaderDestination(
+                uriString = request.uriString,
+                mimeType = request.mimeType,
+                requestId = request.requestId,
+            ),
+        ) {
+            launchSingleTop = true
+        }
     }
 
     val reduceMotion = LocalReduceMotion.current
@@ -163,6 +196,16 @@ fun GrimorioNavHost(
                 ReaderRoute(
                     itemId = route.itemId,
                     initialPage = route.initialPage.takeIf { it >= 0 },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+
+            composable<ExternalReaderDestination> { backStackEntry ->
+                val route = backStackEntry.toRoute<ExternalReaderDestination>()
+                ExternalReaderRoute(
+                    uriString = route.uriString,
+                    mimeType = route.mimeType,
+                    requestId = route.requestId,
                     onNavigateBack = { navController.popBackStack() },
                 )
             }

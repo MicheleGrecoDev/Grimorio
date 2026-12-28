@@ -107,6 +107,29 @@ class EpubAndMetadataTest {
         assertEquals(BookFormat.ZIP, BookFormat.fromFileName("OnePiece_104.Zip"))
         assertEquals(BookFormat.PDF, BookFormat.fromFileName("Manuale.PDF"))
         assertEquals(BookFormat.CBR, BookFormat.fromFileName("Dylan_Dog_01.CBR"))
+
+        assertEquals(BookFormat.PDF, BookFormat.fromExplicitMimeType("application/pdf"))
+        assertEquals(BookFormat.EPUB, BookFormat.fromExplicitMimeType("application/epub+zip"))
+        assertEquals(BookFormat.CBZ, BookFormat.fromExplicitMimeType("application/vnd.comicbook+zip"))
+        assertEquals(BookFormat.CBZ, BookFormat.fromExplicitMimeType("application/x-cbz"))
+        assertEquals(BookFormat.CBR, BookFormat.fromExplicitMimeType("application/vnd.comicbook-rar"))
+        assertEquals(BookFormat.CBR, BookFormat.fromExplicitMimeType("application/x-cbr"))
+        assertEquals(null, BookFormat.fromExplicitMimeType("application/octet-stream"))
+        assertEquals(null, BookFormat.fromExplicitMimeType("application/zip"))
+        assertEquals(BookFormat.ZIP, BookFormat.fromMimeType("application/zip"))
+        assertEquals(BookFormat.CBR, BookFormat.fromMimeType("application/vnd.rar"))
+    }
+
+    @Test
+    fun `LibraryPreferencesRepository normalizes SAF tree URI percent-encoding case`() {
+        assertEquals(
+            com.grimorio.core.storage.preferences.LibraryPreferencesRepository.normalizeTreeUriKey(
+                "content://com.android.externalstorage.documents/tree/primary%3AGrimorio",
+            ),
+            com.grimorio.core.storage.preferences.LibraryPreferencesRepository.normalizeTreeUriKey(
+                "content://com.android.externalstorage.documents/tree/primary%3aGrimorio/",
+            ),
+        )
     }
 
     @Test

@@ -67,4 +67,7 @@ data class UserPreferences(
     val volumeKeysNavigation: Boolean = true,
     val invertVolumeKeys: Boolean = false,
     val keepScreenOn: Boolean = true,
+
+    // Libreria: unica cartella radice SAF
+    val rootFolderUri: String? = null,
 )

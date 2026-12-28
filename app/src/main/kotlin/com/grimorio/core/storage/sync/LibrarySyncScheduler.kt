@@ -29,10 +29,9 @@ data class LibrarySyncStatus(
 /**
  * Direct in-process background scan coordinator running on `Dispatchers.IO`.
  *
- * Eliminates WorkManager expedition/R8 delays so scanning starts instantaneously:
- * 1. When the single root folder is chosen or changed.
- * 2. Automatically at app startup.
- * 3. On manual refresh / pull-to-refresh in Home.
+ * Scans instantaneously:
+ * 1. When the single `rootFolderUri` is chosen or changed (Onboarding / Settings / Home).
+ * 2. Automatically at app startup / resume.
  */
 class LibrarySyncScheduler(
     private val applicationScope: CoroutineScope,
@@ -73,24 +72,16 @@ class LibrarySyncScheduler(
                     return@launch
                 }
 
-            if (!preferencesRepository.hasValidReadPermission(resolvedUri)) {
-                _syncStatusFlow.value = LibrarySyncStatus(
-                    isScanning = false,
-                    needsFolderPermission = true,
-                    lastError = "Permesso di accesso alla cartella revocato dal sistema. Seleziona nuovamente la cartella libreria.",
-                )
-                return@launch
-            }
-
             _syncStatusFlow.value = LibrarySyncStatus(isScanning = true)
 
             try {
-                if (clearOutsideNewRoot) {
-                    libraryDao.deleteItemsOutsideTree(resolvedUri.toString())
-                }
-
+                // Note: We do NOT pre-reject via persistedUriPermissions string equality before querying,
+                // because OEM providers can differ in URI percent-encoding case or grant session access.
+                // SafFastScanner queries ContentResolver directly and throws SafPermissionException
+                // if Android has genuinely revoked read access.
                 val summary = scannerProvider().synchronize(
                     treeUri = resolvedUri,
+                    clearOutsideNewRoot = clearOutsideNewRoot,
                     onProgress = { progress ->
                         _syncStatusFlow.value = LibrarySyncStatus(
                             isScanning = true,
@@ -99,6 +90,13 @@ class LibrarySyncScheduler(
                             currentFileName = progress.currentFileName,
                         )
                     },
+                )
+                Log.i(
+                    TAG,
+                    "Sync finished for $resolvedUri: discovered=${summary.totalDiscovered}, " +
+                        "inserted=${summary.insertedCount}, updated=${summary.updatedCount}, " +
+                        "relinked=${summary.relinkedMovedCount}, removed=${summary.removedCount}, " +
+                        "corrupted=${summary.corruptedCount}",
                 )
                 _syncStatusFlow.value = LibrarySyncStatus(
                     isScanning = false,

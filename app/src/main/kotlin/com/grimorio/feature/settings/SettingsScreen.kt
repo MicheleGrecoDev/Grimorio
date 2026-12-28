@@ -1,6 +1,7 @@
 package com.grimorio.feature.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -103,7 +104,6 @@ import com.grimorio.core.preferences.PaperTint
 import com.grimorio.core.preferences.TapZonePreset
 import com.grimorio.core.preferences.ThemeMode
 import com.grimorio.core.preferences.UserPreferences
-import com.grimorio.core.storage.saf.GrimorioOpenDocumentTreeContract
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -147,7 +147,7 @@ fun SettingsRoute(
         .collectAsStateWithLifecycle(initialValue = null)
 
     val rootFolderPickerLauncher = rememberLauncherForActivityResult(
-        contract = GrimorioOpenDocumentTreeContract(),
+        contract = ActivityResultContracts.OpenDocumentTree(),
         onResult = viewModel::onRootLibraryFolderChanged,
     )
 
