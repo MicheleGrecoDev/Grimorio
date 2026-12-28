@@ -29,10 +29,10 @@ class MainViewModel(
     init {
         viewModelScope.launch(Dispatchers.IO) {
             // Tutto l'I/O iniziale (DataStore + SAF URI check) gira fuori dal Main Thread
-            userPreferencesRepository.awaitLoaded()
+            val loadedPrefs = userPreferencesRepository.awaitLoaded()
             val savedTreeUri = preferencesRepository.libraryTreeUriFlow.first()
             val hasLibrary = !savedTreeUri.isNullOrBlank()
-            if (hasLibrary) {
+            if (hasLibrary && loadedPrefs.autoScanOnStartup) {
                 syncScheduler.enqueueImmediateSync(replaceExisting = false)
             }
             _startupState.value = AppStartupState.Ready(hasConfiguredLibrary = hasLibrary)

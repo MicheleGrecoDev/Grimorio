@@ -19,15 +19,16 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -36,17 +37,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.graphics.Color
 import coil3.compose.AsyncImage
 import com.grimorio.app.ui.theme.LocalReduceMotion
-import com.grimorio.core.preferences.TapZonePreset
-import com.grimorio.engine.image.PageColorCache
-import com.grimorio.engine.image.PanelCache
 import com.grimorio.core.model.ReaderScaleType
+import com.grimorio.core.preferences.TapZonePreset
 import com.grimorio.engine.api.NormalizedRect
 import com.grimorio.engine.api.PageDimensions
 import com.grimorio.engine.api.ReaderEngine
 import com.grimorio.engine.api.coil.ReaderPageRequest
+import com.grimorio.engine.image.PageColorCache
+import com.grimorio.engine.image.PanelCache
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -62,12 +62,14 @@ private data class HighResZoomTile(
 /**
  * Single paged-mode reader canvas featuring:
  * - Base page decoded via Coil 3 custom [ReaderPageRequest] (`ReaderPageCoilFetcher`).
- * - Smooth pinch-to-zoom (`1x..5x`) & double-tap spring zoom (`1x <-> 2.5x`) without stealing
- *   single-finger horizontal pager swipes at `1x` scale.
- * - High-resolution sub-region tiling (`BitmapRegionDecoder` for CBZ/ZIP, affine `Matrix`
- *   `PdfRenderer` for PDF) overlaid dynamically when zoomed (`scale >= 1.45x`) to prevent OOM
- *   on double-page spreads.
- * - Left (24%), Center (52%), and Right (24%) tap zones.
+ * - Smooth pinch-to-zoom (`1f..5f`) & free pan (`offsetX`, `offsetY`) dynamically clamped to
+ *   the actual rendered page bounds so the page never escapes off-screen.
+ * - Anti-conflict pager lock: reports [onZoomStateChanged] (`scale > 1.05f`) so `HorizontalPager`
+ *   disables `userScrollEnabled` while zoomed, preventing accidental page turns during pan.
+ * - Double-tap spring toggle (`1f <-> 2.5f`) centered accurately on the tapped coordinate.
+ * - Automatic reset (`scale = 1f`, `offset = Offset.Zero`) on page change.
+ * - High-resolution sub-region tiling (`BitmapRegionDecoder` / `PdfRenderer` Matrix) overlaid
+ *   dynamically when zoomed (`scale >= 1.45x`).
  */
 @Composable
 fun ZoomableReaderPage(
@@ -80,6 +82,7 @@ fun ZoomableReaderPage(
     onCenterZoneTap: () -> Unit,
     onRightZoneTap: () -> Unit,
     modifier: Modifier = Modifier,
+    onZoomStateChanged: (Boolean) -> Unit = {},
     isRtl: Boolean = false,
     autoCrop: Boolean = false,
     smartDark: Boolean = false,
@@ -90,10 +93,11 @@ fun ZoomableReaderPage(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val currentOnZoomStateChanged by rememberUpdatedState(onZoomStateChanged)
 
-    var scale by remember(pageIndex) { mutableFloatStateOf(1f) }
-    var offsetX by remember(pageIndex) { mutableFloatStateOf(0f) }
-    var offsetY by remember(pageIndex) { mutableFloatStateOf(0f) }
+    var scale by remember(documentKey, pageIndex) { mutableFloatStateOf(1f) }
+    var offsetX by remember(documentKey, pageIndex) { mutableFloatStateOf(0f) }
+    var offsetY by remember(documentKey, pageIndex) { mutableFloatStateOf(0f) }
     var pageDims by remember(documentKey, pageIndex) { mutableStateOf<PageDimensions?>(null) }
     var highResTile by remember(documentKey, pageIndex) { mutableStateOf<HighResZoomTile?>(null) }
 
@@ -112,13 +116,23 @@ fun ZoomableReaderPage(
     }
     val reduceMotion = LocalReduceMotion.current
 
-    // Reset zoom when user swipes away from this page
+    // Report zoom state (> 1.05f) for the active page so HorizontalPager disables swipe while zoomed
+    val isZoomed = scale > PAGER_LOCK_SCALE_THRESHOLD
+    LaunchedEffect(isCurrentPage, isZoomed) {
+        if (isCurrentPage) {
+            currentOnZoomStateChanged(isZoomed)
+        }
+    }
+
+    // Reset zoom & pan automatically when swiping away from this page
     LaunchedEffect(isCurrentPage) {
-        if (!isCurrentPage) panelIndex = -1
-        if (!isCurrentPage && scale != 1f) {
-            scale = 1f
-            offsetX = 0f
-            offsetY = 0f
+        if (!isCurrentPage) {
+            panelIndex = -1
+            if (scale != 1f || offsetX != 0f || offsetY != 0f) {
+                scale = 1f
+                offsetX = 0f
+                offsetY = 0f
+            }
         }
     }
 
@@ -140,7 +154,6 @@ fun ZoomableReaderPage(
         val viewportW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val viewportH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
 
-        // Compute displayed content box inside viewport at 1x zoom (auto-fitting double-page spreads when enabled)
         val dims = pageDims
         val effectiveScaleType = if (autoFitDoubleSpreads && dims?.isDoublePageSpread == true) {
             ReaderScaleType.FIT_PAGE
@@ -154,6 +167,14 @@ fun ZoomableReaderPage(
                 viewportH = viewportH,
                 scaleType = effectiveScaleType,
             )
+        }
+
+        // Re-clamp offsets dynamically if viewport or scaleType changes (e.g. fullscreen toggle or rotation)
+        LaunchedEffect(contentSize, viewportW, viewportH) {
+            val maxPanX = max(0f, (contentSize.first * scale - viewportW) / 2f)
+            val maxPanY = max(0f, (contentSize.second * scale - viewportH) / 2f)
+            offsetX = offsetX.coerceIn(-maxPanX, maxPanX)
+            offsetY = offsetY.coerceIn(-maxPanY, maxPanY)
         }
 
         // High-resolution subsampled region tile loader when zoomed in
@@ -170,7 +191,6 @@ fun ZoomableReaderPage(
             val scaledContentW = contentW * scale
             val scaledContentH = contentH * scale
 
-            // Visible viewport window mapped back to normalized [0..1] page coordinates
             val contentLeftOnScreen = (viewportW - scaledContentW) / 2f + offsetX
             val contentTopOnScreen = (viewportH - scaledContentH) / 2f + offsetY
 
@@ -210,12 +230,33 @@ fun ZoomableReaderPage(
             )
         }
 
-        // Animated zoom + pan onto panel [index] (-1 = back to the full page)
-        fun focusPanel(index: Int) {
-            panelIndex = index
+        fun animateZoomAndPan(targetScale: Float, targetX: Float, targetY: Float) {
             val startS = scale
             val startX = offsetX
             val startY = offsetY
+            coroutineScope.launch {
+                if (reduceMotion) {
+                    scale = targetScale
+                    offsetX = targetX
+                    offsetY = targetY
+                } else {
+                    Animatable(0f).animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ) {
+                        scale = startS + (targetScale - startS) * value
+                        offsetX = startX + (targetX - startX) * value
+                        offsetY = startY + (targetY - startY) * value
+                    }
+                }
+            }
+        }
+
+        fun focusPanel(index: Int) {
+            panelIndex = index
             var ts = 1f
             var tx = 0f
             var ty = 0f
@@ -230,23 +271,9 @@ fun ZoomableReaderPage(
                 tx = (-((r.left + r.right) / 2f - 0.5f) * cw * ts).coerceIn(-maxPanX, maxPanX)
                 ty = (-((r.top + r.bottom) / 2f - 0.5f) * ch * ts).coerceIn(-maxPanY, maxPanY)
             }
-            coroutineScope.launch {
-                if (reduceMotion) {
-                    scale = ts; offsetX = tx; offsetY = ty
-                } else {
-                    Animatable(0f).animateTo(
-                        1f,
-                        spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
-                    ) {
-                        scale = startS + (ts - startS) * value
-                        offsetX = startX + (tx - startX) * value
-                        offsetY = startY + (ty - startY) * value
-                    }
-                }
-            }
+            animateZoomAndPan(ts, tx, ty)
         }
 
-        // true = consumed by panel navigation; false = fall through to normal page turn
         val panelNav by rememberUpdatedState<(Boolean) -> Boolean> { forward ->
             when {
                 !smartPanel || panels.size < 2 -> false
@@ -261,44 +288,40 @@ fun ZoomableReaderPage(
                 .fillMaxSize()
                 .graphicsLayer { alpha = if (smartDark && invertPage == null) 0f else 1f }
                 .pageColorEffects(invert = invertPage == true, tint = paperTint)
-                .pointerInput(pageIndex) {
+                .pointerInput(documentKey, pageIndex, contentSize, viewportW, viewportH) {
                     detectTapGestures(
                         onDoubleTap = { tapOffset ->
-                            val targetScale = if (scale > 1.15f) 1f else DOUBLE_TAP_ZOOM
-                            val startScale = scale
-                            val startOffX = offsetX
-                            val startOffY = offsetY
-
+                            panelIndex = -1
+                            val targetScale = if (scale > PAGER_LOCK_SCALE_THRESHOLD) 1f else DOUBLE_TAP_ZOOM
                             val maxPanX = max(0f, (contentSize.first * targetScale - viewportW) / 2f)
                             val maxPanY = max(0f, (contentSize.second * targetScale - viewportH) / 2f)
+
+                            // Center zoom accurately around the tapped point in page space
                             val targetOffX = if (targetScale == 1f) {
                                 0f
                             } else {
-                                ((viewportW / 2f - tapOffset.x) * (targetScale - 1f)).coerceIn(-maxPanX, maxPanX)
+                                val pointFromCenterX = tapOffset.x - viewportW / 2f - offsetX
+                                val ratio = targetScale / scale.coerceAtLeast(1f)
+                                (offsetX - pointFromCenterX * (ratio - 1f)).coerceIn(-maxPanX, maxPanX)
                             }
                             val targetOffY = if (targetScale == 1f) {
                                 0f
                             } else {
-                                ((viewportH / 2f - tapOffset.y) * (targetScale - 1f)).coerceIn(-maxPanY, maxPanY)
+                                val pointFromCenterY = tapOffset.y - viewportH / 2f - offsetY
+                                val ratio = targetScale / scale.coerceAtLeast(1f)
+                                (offsetY - pointFromCenterY * (ratio - 1f)).coerceIn(-maxPanY, maxPanY)
                             }
 
-                            coroutineScope.launch {
-                                val progress = Animatable(0f)
-                                progress.animateTo(
-                                    targetValue = 1f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMedium,
-                                    ),
-                                ) {
-                                    val f = value
-                                    scale = startScale + (targetScale - startScale) * f
-                                    offsetX = startOffX + (targetOffX - startOffX) * f
-                                    offsetY = startOffY + (targetOffY - startOffY) * f
-                                }
-                            }
+                            animateZoomAndPan(targetScale, targetOffX, targetOffY)
                         },
                         onTap = { tap ->
+                            // While zoomed in (> 1.05f), edge taps do NOT accidentally flip pages;
+                            // center tap still toggles HUD / floating fullscreen exit pill.
+                            if (scale > PAGER_LOCK_SCALE_THRESHOLD) {
+                                onCenterZoneTap()
+                                return@detectTapGestures
+                            }
+
                             when (tapZonePreset) {
                                 TapZonePreset.CENTER_ONLY -> onCenterZoneTap()
                                 TapZonePreset.WIDE_EDGES -> when {
@@ -307,7 +330,6 @@ fun ZoomableReaderPage(
                                     else -> onCenterZoneTap()
                                 }
                                 TapZonePreset.KINDLE_L -> {
-                                    // L-shape one-handed layout: narrow back edge, bottom + far edge advance forward
                                     val isBackZone = if (isRtl) tap.x > size.width * 0.82f else tap.x < size.width * 0.18f
                                     val isForwardZone = tap.y > size.height * 0.76f ||
                                         (if (isRtl) tap.x < size.width * 0.36f else tap.x > size.width * 0.64f)
@@ -326,39 +348,57 @@ fun ZoomableReaderPage(
                         },
                     )
                 }
-                .pointerInput(pageIndex, contentSize) {
-                    // Conflict-free transform loop: lets HorizontalPager own 1-finger drags when scale == 1f
+                .pointerInput(documentKey, pageIndex, contentSize, viewportW, viewportH) {
+                    // Free pinch-to-zoom & pan with dynamic bounds clamping.
+                    // When scale <= 1.05f and 1 finger drags horizontally, HorizontalPager owns page swiping;
+                    // when scale > 1.05f, HorizontalPager has userScrollEnabled = false so 1-finger pan is 100% free!
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
                         do {
                             val event = awaitPointerEvent()
                             val activePointers = event.changes.count { it.pressed }
-                            if (activePointers >= 2 || scale > 1.02f) {
+                            val canVerticalScrollAt1x = contentSize.second > viewportH + 2f
+
+                            if (activePointers >= 2 || scale > PAGER_LOCK_SCALE_THRESHOLD || canVerticalScrollAt1x) {
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
                                 val centroid = event.calculateCentroid(useCurrent = false)
 
                                 if (zoomChange != 1f || panChange != Offset.Zero) {
-                                    val newScale = (scale * zoomChange).coerceIn(1f, MAX_ZOOM_SCALE)
+                                    val prevScale = scale
+                                    val newScale = (prevScale * zoomChange).coerceIn(1f, MAX_ZOOM_SCALE)
+                                    val scaleRatio = newScale / prevScale.coerceAtLeast(1f)
+
+                                    // Anchor pinch zoom around finger centroid + apply free pan
+                                    val centroidDx = if (centroid != Offset.Unspecified && activePointers >= 2) {
+                                        (centroid.x - viewportW / 2f - offsetX) * (scaleRatio - 1f)
+                                    } else {
+                                        0f
+                                    }
+                                    val centroidDy = if (centroid != Offset.Unspecified && activePointers >= 2) {
+                                        (centroid.y - viewportH / 2f - offsetY) * (scaleRatio - 1f)
+                                    } else {
+                                        0f
+                                    }
+
                                     val maxPanX = max(0f, (contentSize.first * newScale - viewportW) / 2f)
                                     val maxPanY = max(0f, (contentSize.second * newScale - viewportH) / 2f)
 
-                                    val rawX = if (newScale <= 1.01f) 0f else offsetX + panChange.x
-                                    val rawY = if (newScale <= 1.01f) 0f else offsetY + panChange.y
+                                    val rawX = if (newScale <= 1.01f && maxPanX <= 0f) 0f else offsetX + panChange.x - centroidDx
+                                    val rawY = if (newScale <= 1.01f && maxPanY <= 0f) 0f else offsetY + panChange.y - centroidDy
 
                                     val clampedX = rawX.coerceIn(-maxPanX, maxPanX)
                                     val clampedY = rawY.coerceIn(-maxPanY, maxPanY)
 
-                                    // Check if panning horizontally hit the boundary so Pager can still turn page
-                                    val hitHorizontalEdge = activePointers == 1 &&
-                                        abs(panChange.x) > abs(panChange.y) &&
-                                        abs(clampedX - offsetX) < 0.5f
+                                    val isPureHorizontalAt1x = activePointers == 1 &&
+                                        newScale <= PAGER_LOCK_SCALE_THRESHOLD &&
+                                        abs(panChange.x) > abs(panChange.y)
 
                                     scale = newScale
                                     offsetX = clampedX
                                     offsetY = clampedY
 
-                                    if (!hitHorizontalEdge && centroid != Offset.Unspecified) {
+                                    if (!isPureHorizontalAt1x && centroid != Offset.Unspecified) {
                                         event.changes.forEach { change ->
                                             if (change.positionChanged()) {
                                                 change.consume()
@@ -368,11 +408,17 @@ fun ZoomableReaderPage(
                                 }
                             }
                         } while (event.changes.any { it.pressed })
+
+                        // Snap cleanly back to 1f if user pinched down very close to 1.0
+                        if (scale in 1.0001f..PAGER_LOCK_SCALE_THRESHOLD) {
+                            scale = 1f
+                            if (contentSize.first <= viewportW) offsetX = 0f
+                            if (contentSize.second <= viewportH) offsetY = 0f
+                        }
                     }
                 },
             contentAlignment = Alignment.Center,
         ) {
-            // Base full-page subsampled bitmap via Coil 3 custom Fetcher
             AsyncImage(
                 model = pageRequest,
                 contentDescription = "Pagina ${pageIndex + 1}",
@@ -428,12 +474,12 @@ private fun computeDisplayedContentSize(
     return when (scaleType) {
         ReaderScaleType.FIT_WIDTH -> {
             val w = viewportW
-            val h = min(viewportH * 2.5f, w / aspect)
+            val h = (w / aspect).coerceAtLeast(1f)
             w to h
         }
         ReaderScaleType.FIT_HEIGHT -> {
             val h = viewportH
-            val w = h * aspect
+            val w = (h * aspect).coerceAtLeast(1f)
             w to h
         }
         ReaderScaleType.FIT_PAGE, ReaderScaleType.ORIGINAL -> {
@@ -444,6 +490,7 @@ private fun computeDisplayedContentSize(
 }
 
 private const val TAP_ZONE_EDGE_FRACTION = 0.24f
+private const val PAGER_LOCK_SCALE_THRESHOLD = 1.05f
 private const val DOUBLE_TAP_ZOOM = 2.5f
 private const val MAX_ZOOM_SCALE = 5.0f
 private const val HIGH_RES_TILE_THRESHOLD = 1.45f

@@ -1,21 +1,23 @@
 package com.grimorio.feature.reader
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,13 +29,69 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.grimorio.app.ui.theme.LocalUserPreferences
 import com.grimorio.core.database.entity.PinnedReferenceEntity
 import com.grimorio.core.preferences.PaperTint
 import com.grimorio.core.preferences.TapZonePreset
 import com.grimorio.core.preferences.UserPreferences
 
+/**
+ * Overflow-safe pill chip for Reader Quick Settings:
+ * - Guaranteed `minHeight = 40.dp`, balanced `horizontal = 14.dp, vertical = 10.dp` padding.
+ * - `maxLines = 1` and `softWrap = false` so labels are NEVER crushed or cut vertically.
+ */
+@Composable
+internal fun ReaderOptionPillChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val highContrast = LocalUserPreferences.current.highContrast
+    val bgColor = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val textColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val border = when {
+        highContrast -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        !selected -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        else -> null
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = bgColor,
+        contentColor = textColor,
+        border = border,
+        modifier = modifier.defaultMinSize(minHeight = 40.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 /** The four Next-Gen reader tools, shown inside the reader's quick settings sheet. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NextGenReaderSection(
     userPrefs: UserPreferences,
@@ -55,36 +113,43 @@ fun NextGenReaderSection(
         onChange = { v -> onPrefsChange { it.copy(smartDarkManga = v) } },
     )
 
-    Text("Tinta carta", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PaperTint.entries.forEach { preset ->
-            FilterChip(
-                selected = userPrefs.paperTint == preset,
-                onClick = { onPrefsChange { it.copy(paperTint = preset) } },
-                shape = CircleShape,
-                label = { Text(preset.label) },
-            )
-        }
-    }
-    if (userPrefs.paperTint != PaperTint.OFF) {
-        val tintSliderState = remember {
-            SliderState(value = userPrefs.paperTintIntensity.coerceIn(0f, 1f), trackRange = 0f..1f)
-        }
-        LaunchedEffect(userPrefs.paperTintIntensity) {
-            if (kotlin.math.abs(tintSliderState.value - userPrefs.paperTintIntensity) > 0.01f) {
-                tintSliderState.value = userPrefs.paperTintIntensity.coerceIn(0f, 1f)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Tinta carta", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PaperTint.entries.forEach { preset ->
+                ReaderOptionPillChip(
+                    label = preset.label,
+                    selected = userPrefs.paperTint == preset,
+                    onClick = { onPrefsChange { it.copy(paperTint = preset) } },
+                )
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Intensità", style = MaterialTheme.typography.bodyMedium)
-            Slider(
-                state = tintSliderState,
-                onValueChange = { v ->
-                    tintSliderState.value = v
-                    onPrefsChange { it.copy(paperTintIntensity = v) }
-                },
-                modifier = Modifier.weight(1f),
-            )
+        if (userPrefs.paperTint != PaperTint.OFF) {
+            val tintSliderState = remember {
+                SliderState(value = userPrefs.paperTintIntensity.coerceIn(0f, 1f), trackRange = 0f..1f)
+            }
+            LaunchedEffect(userPrefs.paperTintIntensity) {
+                if (kotlin.math.abs(tintSliderState.value - userPrefs.paperTintIntensity) > 0.01f) {
+                    tintSliderState.value = userPrefs.paperTintIntensity.coerceIn(0f, 1f)
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Intensità", style = MaterialTheme.typography.bodyMedium)
+                Slider(
+                    state = tintSliderState,
+                    onValueChange = { v ->
+                        tintSliderState.value = v
+                        onPrefsChange { it.copy(paperTintIntensity = v) }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 
@@ -96,62 +161,90 @@ fun NextGenReaderSection(
     )
 
     ToggleRow(
-        title = "Adatta tavole doppie (Double-Page Spreads)",
+        title = "Adatta tavole doppie",
         subtitle = "Mostra automaticamente a pagina intera le tavole panoramiche più larghe che alte",
         checked = userPrefs.autoFitDoubleSpreads,
         onChange = { v -> onPrefsChange { it.copy(autoFitDoubleSpreads = v) } },
     )
 
-    Text("Aree di tocco (Tap Zones)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        TapZonePreset.entries.forEach { preset ->
-            FilterChip(
-                selected = userPrefs.tapZonePreset == preset,
-                onClick = { onPrefsChange { it.copy(tapZonePreset = preset) } },
-                shape = CircleShape,
-                label = { Text(preset.label) },
-            )
-        }
-    }
-    Text(
-        text = userPrefs.tapZonePreset.subtitle,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-
-    Text("Quick Peek", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-    OutlinedTextField(
-        value = pinLabel,
-        onValueChange = { pinLabel = it.take(32) },
-        label = { Text("Etichetta (es. Mappa del Mondo)") },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    FilledTonalButton(
-        onClick = { onPinPage(pinLabel); pinLabel = "" },
-        modifier = Modifier.fillMaxWidth(),
-    ) { Text("Fissa questa pagina come riferimento", fontWeight = FontWeight.Bold) }
-
-    if (pinnedReferences.isNotEmpty()) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            pinnedReferences.forEach { pin ->
-                InputChip(
-                    selected = pin.pageIndex == currentPage,
-                    onClick = { onUnpinPage(pin.pageIndex) },
-                    label = { Text("${pin.label} • pag. ${pin.pageIndex + 1}  ✕") },
-                    shape = CircleShape,
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Aree di tocco (Tap Zones)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TapZonePreset.entries.forEach { preset ->
+                ReaderOptionPillChip(
+                    label = preset.shortLabel(),
+                    selected = userPrefs.tapZonePreset == preset,
+                    onClick = { onPrefsChange { it.copy(tapZonePreset = preset) } },
                 )
             }
-            Text(
-                "Tocca un riferimento per rimuoverlo. Durante la lettura, tieni premuto il chip sul bordo destro per sbirciare.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        }
+        Text(
+            text = userPrefs.tapZonePreset.subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    if (onPinPage !== EmptyPinCallback) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Quick Peek", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            OutlinedTextField(
+                value = pinLabel,
+                onValueChange = { pinLabel = it.take(32) },
+                label = { Text("Etichetta (es. Mappa del Mondo)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
             )
+            FilledTonalButton(
+                onClick = { onPinPage(pinLabel); pinLabel = "" },
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 44.dp),
+            ) {
+                Text("Fissa pagina come riferimento", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            }
+
+            if (pinnedReferences.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    pinnedReferences.forEach { pin ->
+                        InputChip(
+                            selected = pin.pageIndex == currentPage,
+                            onClick = { onUnpinPage(pin.pageIndex) },
+                            label = {
+                                Text(
+                                    text = "${pin.label} • pag. ${pin.pageIndex + 1} ✕",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            },
+                            shape = CircleShape,
+                        )
+                    }
+                }
+                Text(
+                    "Tocca un riferimento per rimuoverlo. Durante la lettura, tieni premuto il chip sul bordo destro per sbirciare.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
+}
+
+internal val EmptyPinCallback: (String) -> Unit = {}
+
+private fun TapZonePreset.shortLabel(): String = when (this) {
+    TapZonePreset.STANDARD -> "Standard"
+    TapZonePreset.KINDLE_L -> "Forma a L"
+    TapZonePreset.WIDE_EDGES -> "Bordi ampi"
+    TapZonePreset.CENTER_ONLY -> "Solo swipe"
 }
 
 @Composable

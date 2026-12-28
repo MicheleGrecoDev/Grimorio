@@ -585,4 +585,72 @@ object GrimorioIcons {
             )
         }
     }
+
+    val Fullscreen: ImageVector by lazy {
+        icon("Fullscreen") {
+            path(fill = FillBlack) {
+                moveTo(7f, 14f); horizontalLineTo(5f); verticalLineToRelative(5f); horizontalLineToRelative(5f)
+                verticalLineToRelative(-2f); horizontalLineTo(7f); verticalLineToRelative(-3f); close()
+                moveTo(5f, 10f); horizontalLineToRelative(2f); verticalLineTo(7f); horizontalLineToRelative(3f)
+                verticalLineTo(5f); horizontalLineTo(5f); verticalLineToRelative(5f); close()
+                moveTo(17f, 17f); horizontalLineToRelative(-3f); verticalLineToRelative(2f); horizontalLineToRelative(5f)
+                verticalLineToRelative(-5f); horizontalLineToRelative(-2f); verticalLineToRelative(3f); close()
+                moveTo(14f, 5f); verticalLineToRelative(2f); horizontalLineToRelative(3f); verticalLineToRelative(3f)
+                horizontalLineToRelative(2f); verticalLineTo(5f); horizontalLineToRelative(-5f); close()
+            }
+        }
+    }
+
+    val FullscreenExit: ImageVector by lazy {
+        icon("FullscreenExit") {
+            path(fill = FillBlack) {
+                moveTo(5f, 16f); horizontalLineToRelative(3f); verticalLineToRelative(3f); horizontalLineToRelative(2f)
+                verticalLineToRelative(-5f); horizontalLineTo(5f); verticalLineToRelative(2f); close()
+                moveTo(8f, 8f); horizontalLineTo(5f); verticalLineToRelative(2f); horizontalLineToRelative(5f)
+                verticalLineTo(5f); horizontalLineTo(8f); verticalLineToRelative(3f); close()
+                moveTo(14f, 19f); horizontalLineToRelative(2f); verticalLineToRelative(-3f); horizontalLineToRelative(3f)
+                verticalLineToRelative(-2f); horizontalLineToRelative(-5f); verticalLineToRelative(5f); close()
+                moveTo(16f, 8f); verticalLineTo(5f); horizontalLineToRelative(-2f); verticalLineToRelative(5f)
+                horizontalLineToRelative(5f); verticalLineTo(8f); horizontalLineToRelative(-3f); close()
+            }
+        }
+    }
+
+    val Brightness: ImageVector by lazy {
+        icon("Brightness") {
+            addPath(
+                pathData = addPathNodes(
+                    "M20,8.69V4h-4.69L12,0.69 8.69,4H4v4.69L0.69,12 4,15.31V20h4.69L12,23.31 15.31,20H20v-4.69L23.31,12 20,8.69zM12,18c-3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6 6,2.69 6,6 -2.69,6 -6,6zm0,-10c-2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4 -1.79,-4 -4,-4z",
+                ),
+                fill = FillBlack,
+            )
+        }
+    }
+
+    val AutoAwesome: ImageVector by lazy {
+        icon("AutoAwesome") {
+            addPath(
+                pathData = addPathNodes(
+                    "M19,9l1.25,-2.75L23,5l-2.75,-1.25L19,1l-1.25,2.75L15,5l2.75,1.25L19,9zm-7.5,0.5L9,4 6.5,9.5 1,12l5.5,2.5L9,20l2.5,-5.5L17,12l-5.5,-2.5zM19,15l-1.25,2.75L15,19l2.75,1.25L19,23l1.25,-2.75L23,19l-2.75,-1.25L19,15z",
+                ),
+                fill = FillBlack,
+            )
+        }
+    }
+
+    val Vibration: ImageVector by lazy {
+        icon("Vibration") {
+            path(fill = FillBlack) {
+                moveTo(0f, 15f); horizontalLineToRelative(2f); verticalLineTo(9f); horizontalLineTo(0f); verticalLineToRelative(6f); close()
+                moveTo(3f, 17f); horizontalLineToRelative(2f); verticalLineTo(7f); horizontalLineTo(3f); verticalLineToRelative(10f); close()
+                moveTo(22f, 9f); verticalLineToRelative(6f); horizontalLineToRelative(2f); verticalLineTo(9f); horizontalLineToRelative(-2f); close()
+                moveTo(19f, 17f); horizontalLineToRelative(2f); verticalLineTo(7f); horizontalLineToRelative(-2f); verticalLineToRelative(10f); close()
+                moveTo(16.5f, 3f); horizontalLineToRelative(-9f); curveTo(6.67f, 3f, 6f, 3.67f, 6f, 4.5f)
+                verticalLineToRelative(15f); curveToRelative(0f, 0.83f, 0.67f, 1.5f, 1.5f, 1.5f); horizontalLineToRelative(9f)
+                curveToRelative(0.83f, 0f, 1.5f, -0.67f, 1.5f, -1.5f); verticalLineToRelative(-15f)
+                curveToRelative(0f, -0.83f, -0.67f, -1.5f, -1.5f, -1.5f); close()
+                moveTo(16f, 19f); horizontalLineTo(8f); verticalLineTo(5f); horizontalLineToRelative(8f); verticalLineToRelative(14f); close()
+            }
+        }
+    }
 }

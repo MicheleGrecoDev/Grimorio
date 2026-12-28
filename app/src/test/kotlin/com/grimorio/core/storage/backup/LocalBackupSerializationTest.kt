@@ -1,9 +1,13 @@
 package com.grimorio.core.storage.backup
 
+import com.grimorio.core.preferences.AnimationStyle
 import com.grimorio.core.preferences.AppPalette
+import com.grimorio.core.preferences.HomeCardDensity
+import com.grimorio.core.preferences.HomeClickBehavior
 import com.grimorio.core.preferences.PaperTint
 import com.grimorio.core.preferences.TapZonePreset
 import com.grimorio.core.preferences.ThemeMode
+import com.grimorio.core.preferences.UiTextScale
 import com.grimorio.core.preferences.UserPreferences
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -20,9 +24,22 @@ class LocalBackupSerializationTest {
             amoledBlack = true,
             useDynamicColor = false,
             palette = AppPalette.CREMISI,
+            animationStyle = AnimationStyle.ESSENTIAL,
+            homeCardDensity = HomeCardDensity.SPACIOUS,
+            showHomeFormatBadges = false,
+            showHomeProgressBars = true,
+            uiTextScale = UiTextScale.LARGE,
             accessibleFont = true,
+            autoFullScreenReader = true,
+            customReaderBrightnessEnabled = true,
+            customReaderBrightness = 0.65f,
             paperTint = PaperTint.PERGAMENA,
             tapZonePreset = TapZonePreset.KINDLE_L,
+            readerPageTurnDepth = false,
+            readerHapticFeedback = false,
+            confirmExitReader = true,
+            homeClickBehavior = HomeClickBehavior.OPEN_READER,
+            autoScanOnStartup = false,
         )
         val manifest = BackupManifestDto(
             createdAtMillis = 1766650000000L,

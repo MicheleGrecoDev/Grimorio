@@ -9,6 +9,7 @@ import com.grimorio.core.model.util.SafPathFormatter
 import com.grimorio.core.preferences.UserPreferences
 import com.grimorio.core.preferences.UserPreferencesRepository
 import com.grimorio.core.storage.backup.LocalBackupManager
+import com.grimorio.core.storage.cover.CoverCacheManager
 import com.grimorio.core.storage.preferences.LibraryPreferencesRepository
 import com.grimorio.core.storage.sync.LibrarySyncScheduler
 import com.grimorio.core.updater.ApkInstallAction
@@ -52,9 +53,41 @@ class SettingsViewModel(
     private val updaterRepository: GitHubUpdaterRepository,
     private val localBackupManager: LocalBackupManager,
     private val syncScheduler: LibrarySyncScheduler,
+    private val coverCacheManager: CoverCacheManager? = null,
 ) : ViewModel() {
 
     val preferences: StateFlow<UserPreferences> = repository.preferences
+
+    private val _coverCacheSizeBytes = MutableStateFlow(0L)
+    val coverCacheSizeBytes: StateFlow<Long> = _coverCacheSizeBytes.asStateFlow()
+
+    init {
+        refreshCoverCacheSize()
+    }
+
+    fun refreshCoverCacheSize() {
+        val manager = coverCacheManager ?: return
+        viewModelScope.launch {
+            _coverCacheSizeBytes.value = runCatching { manager.computeAutoCacheSizeBytes() }.getOrDefault(0L)
+        }
+    }
+
+    fun clearCoverCache() {
+        val manager = coverCacheManager ?: return
+        viewModelScope.launch {
+            val deleted = runCatching { manager.clearAutoCoverCache() }.getOrDefault(0)
+            _coverCacheSizeBytes.value = runCatching { manager.computeAutoCacheSizeBytes() }.getOrDefault(0L)
+            _updaterState.update {
+                it.copy(
+                    snackbarMessage = if (deleted > 0) {
+                        "Cache copertine svuotata ($deleted miniature rimosse)"
+                    } else {
+                        "La cache copertine è già vuota"
+                    },
+                )
+            }
+        }
+    }
 
     val readableRootFolderPath: StateFlow<String> = libraryPreferencesRepository.rootFolderUriFlow
         .map { uriStr -> SafPathFormatter.toReadableTreePath(uriStr) }

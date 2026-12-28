@@ -93,6 +93,7 @@ import com.grimorio.app.ui.theme.LocalIsDarkTheme
 import com.grimorio.app.ui.theme.LocalReduceMotion
 import com.grimorio.app.ui.theme.LocalUserPreferences
 import com.grimorio.app.ui.theme.rememberBoundsTransform
+import com.grimorio.app.ui.theme.staggeredEntry
 import com.grimorio.core.model.BookCategory
 import com.grimorio.core.model.Bookmark
 import com.grimorio.core.model.LibraryItem
@@ -311,7 +312,9 @@ fun DetailsScreen(
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                         ),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .staggeredEntry(0),
                     ) {
                         Box(
                             modifier = Modifier
@@ -384,7 +387,9 @@ fun DetailsScreen(
                     // 2. Intestazione: Titolo bold + autore uppercase
                     Column(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .staggeredEntry(1),
                     ) {
                         Text(
                             text = item.title,
@@ -417,7 +422,9 @@ fun DetailsScreen(
 
                     // 3. Griglia 3 Mini-Card Info (FORMATO | PAGINE | AVANZAMENTO)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .staggeredEntry(2),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         MiniInfoCard(
@@ -450,6 +457,7 @@ fun DetailsScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .staggeredEntry(3)
                             .animateContentSize(
                                 animationSpec = if (reduceMotion) snap() else spring(stiffness = Spring.StiffnessMediumLow),
                             ),
@@ -530,7 +538,9 @@ fun DetailsScreen(
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                         ),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .staggeredEntry(4),
                     ) {
                         Column(
                             modifier = Modifier.padding(18.dp),

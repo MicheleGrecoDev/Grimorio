@@ -4,10 +4,12 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
@@ -101,10 +103,22 @@ fun GrimorioNavHost(
                     EnterTransition.None
                 } else {
                     slideInHorizontally(
-                        initialOffsetX = { fullWidth -> fullWidth / 4 },
-                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                        initialOffsetX = { fullWidth -> fullWidth / 7 },
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
                     ) + fadeIn(
-                        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ) + scaleIn(
+                        initialScale = 0.96f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
                     )
                 }
             },
@@ -113,10 +127,22 @@ fun GrimorioNavHost(
                     ExitTransition.None
                 } else {
                     slideOutHorizontally(
-                        targetOffsetX = { fullWidth -> -fullWidth / 6 },
-                        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                        targetOffsetX = { fullWidth -> -fullWidth / 9 },
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
                     ) + fadeOut(
-                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium,
+                        ),
+                    ) + scaleOut(
+                        targetScale = 0.98f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
                     )
                 }
             },
@@ -125,10 +151,22 @@ fun GrimorioNavHost(
                     EnterTransition.None
                 } else {
                     slideInHorizontally(
-                        initialOffsetX = { fullWidth -> -fullWidth / 6 },
-                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                        initialOffsetX = { fullWidth -> -fullWidth / 9 },
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
                     ) + fadeIn(
-                        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ) + scaleIn(
+                        initialScale = 0.98f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
                     )
                 }
             },
@@ -137,10 +175,22 @@ fun GrimorioNavHost(
                     ExitTransition.None
                 } else {
                     slideOutHorizontally(
-                        targetOffsetX = { fullWidth -> fullWidth / 4 },
-                        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                        targetOffsetX = { fullWidth -> fullWidth / 7 },
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
                     ) + fadeOut(
-                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium,
+                        ),
+                    ) + scaleOut(
+                        targetScale = 0.96f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
                     )
                 }
             },
@@ -162,6 +212,9 @@ fun GrimorioNavHost(
                     animatedVisibilityScope = this@composable,
                     onOpenDetails = { itemId, origin ->
                         navController.navigate(DetailsDestination(itemId = itemId, origin = origin))
+                    },
+                    onOpenReaderDirect = { itemId ->
+                        navController.navigate(ReaderDestination(itemId = itemId))
                     },
                 )
             }

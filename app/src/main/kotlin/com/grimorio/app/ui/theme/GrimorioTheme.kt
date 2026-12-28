@@ -48,7 +48,7 @@ fun GrimorioExpressiveTheme(
 ) {
     val context = LocalContext.current
     val darkTheme = resolveDarkTheme(preferences.themeMode)
-    val reduceMotion = preferences.reduceMotion || rememberSystemAnimationsDisabled()
+    val reduceMotion = preferences.isMotionReduced || rememberSystemAnimationsDisabled()
 
     val colorScheme = remember(
         preferences.useDynamicColor,
@@ -91,8 +91,9 @@ fun GrimorioExpressiveTheme(
         )
     }
 
-    val typography = remember(preferences.accessibleFont) {
-        if (preferences.accessibleFont) GrimorioTypography.asAccessible() else GrimorioTypography
+    val typography = remember(preferences.accessibleFont, preferences.uiTextScale) {
+        val base = if (preferences.accessibleFont) GrimorioTypography.asAccessible() else GrimorioTypography
+        base.scaledBy(preferences.uiTextScale.factor)
     }
 
     CompositionLocalProvider(

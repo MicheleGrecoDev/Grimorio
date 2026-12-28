@@ -37,6 +37,32 @@ val GrimorioTypography = Typography(
     labelLarge = Base.labelLarge.copy(fontWeight = FontWeight.SemiBold),
 )
 
+/** Applica un fattore di scala uniforme alle dimensioni del testo UI. */
+fun Typography.scaledBy(factor: Float): Typography {
+    if (factor == 1.0f) return this
+    fun TextStyle.scale(): TextStyle = copy(
+        fontSize = if (fontSize.isSp) (fontSize.value * factor).sp else fontSize,
+        lineHeight = if (lineHeight.isSp) (lineHeight.value * factor).sp else lineHeight,
+    )
+    return copy(
+        displayLarge = displayLarge.scale(),
+        displayMedium = displayMedium.scale(),
+        displaySmall = displaySmall.scale(),
+        headlineLarge = headlineLarge.scale(),
+        headlineMedium = headlineMedium.scale(),
+        headlineSmall = headlineSmall.scale(),
+        titleLarge = titleLarge.scale(),
+        titleMedium = titleMedium.scale(),
+        titleSmall = titleSmall.scale(),
+        bodyLarge = bodyLarge.scale(),
+        bodyMedium = bodyMedium.scale(),
+        bodySmall = bodySmall.scale(),
+        labelLarge = labelLarge.scale(),
+        labelMedium = labelMedium.scale(),
+        labelSmall = labelSmall.scale(),
+    )
+}
+
 /** Applica il font accessibile a ogni stile, con una leggera spaziatura extra tra le lettere. */
 fun Typography.asAccessible(family: FontFamily = AccessibleFontFamily): Typography {
     fun TextStyle.accessible(): TextStyle = copy(

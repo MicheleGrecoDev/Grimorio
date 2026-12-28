@@ -2,6 +2,7 @@ package com.grimorio.app.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,7 +40,10 @@ import com.grimorio.app.ui.theme.GrimorioShapes
 import com.grimorio.app.ui.theme.GrimorioTheme
 import com.grimorio.app.ui.theme.GrimorioTypeTokens
 import com.grimorio.app.ui.theme.LocalUserPreferences
+import com.grimorio.app.ui.theme.elasticPressScale
+import com.grimorio.app.ui.theme.enchantedGrimorioBorder
 import com.grimorio.core.model.LibraryItem
+import com.grimorio.core.preferences.HomeCardDensity
 import java.util.Locale
 
 /**
@@ -204,21 +209,31 @@ fun GrimorioSeriesCard(
     modifier: Modifier = Modifier,
 ) {
     val ext = GrimorioTheme.extendedColors
-    val highContrast = LocalUserPreferences.current.highContrast
+    val userPrefs = LocalUserPreferences.current
+    val highContrast = userPrefs.highContrast
     val cardBg = if (isComicsAccent) ext.comicsContainer else ext.mangaContainer
     val textColor = if (isComicsAccent) ext.onComicsContainer else ext.onMangaContainer
+    val interactionSource = remember { MutableInteractionSource() }
+    val verticalPad = when (userPrefs.homeCardDensity) {
+        HomeCardDensity.COMPACT -> 11.dp
+        HomeCardDensity.BALANCED -> 14.dp
+        HomeCardDensity.SPACIOUS -> 18.dp
+    }
 
     Card(
         onClick = onClick,
+        interactionSource = interactionSource,
         shape = GrimorioShapes.ListCard,
         border = if (highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
         colors = CardDefaults.cardColors(containerColor = cardBg),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .elasticPressScale(interactionSource),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = verticalPad),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -304,17 +319,21 @@ fun GrimorioSettingCard(
     val ext = GrimorioTheme.extendedColors
     val highContrast = LocalUserPreferences.current.highContrast
     val alpha = if (enabled) 1f else 0.45f
+    val interactionSource = remember { MutableInteractionSource() }
 
     Card(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = GrimorioShapes.ListCard,
         border = if (highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.6f),
         ),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .elasticPressScale(interactionSource),
     ) {
         Row(
             modifier = Modifier
@@ -382,20 +401,32 @@ fun GrimorioPrimaryPillButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    enchantedGlow: Boolean = true,
     leadingIcon: ImageVector? = null,
     trailingIcon: ImageVector? = null,
     height: Dp = 56.dp,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Button(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = GrimorioShapes.Pill,
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
         ),
-        modifier = modifier.height(height),
+        modifier = modifier
+            .height(height)
+            .elasticPressScale(interactionSource)
+            .then(
+                if (enabled && enchantedGlow) {
+                    Modifier.enchantedGrimorioBorder(shape = GrimorioShapes.Pill, borderWidth = 1.6.dp)
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         if (leadingIcon != null) {
             Icon(

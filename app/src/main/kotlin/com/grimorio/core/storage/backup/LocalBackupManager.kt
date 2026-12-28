@@ -19,10 +19,14 @@ import com.grimorio.core.model.BookFormat
 import com.grimorio.core.model.ReaderScaleType
 import com.grimorio.core.model.ReadingDirection
 import com.grimorio.core.model.ReadingStatus
+import com.grimorio.core.preferences.AnimationStyle
 import com.grimorio.core.preferences.AppPalette
+import com.grimorio.core.preferences.HomeCardDensity
+import com.grimorio.core.preferences.HomeClickBehavior
 import com.grimorio.core.preferences.PaperTint
 import com.grimorio.core.preferences.TapZonePreset
 import com.grimorio.core.preferences.ThemeMode
+import com.grimorio.core.preferences.UiTextScale
 import com.grimorio.core.preferences.UserPreferences
 import com.grimorio.core.preferences.UserPreferencesRepository
 import kotlinx.coroutines.Dispatchers
@@ -44,9 +48,17 @@ data class BackupPreferencesDto(
     val useDynamicColor: Boolean = true,
     val palette: String = AppPalette.INDACO.name,
     val dynamicCoverColors: Boolean = true,
+    val animationStyle: String = AnimationStyle.FANTASY_FLUID.name,
+    val homeCardDensity: String = HomeCardDensity.BALANCED.name,
+    val showHomeFormatBadges: Boolean = true,
+    val showHomeProgressBars: Boolean = true,
+    val uiTextScale: String = UiTextScale.DEFAULT.name,
     val accessibleFont: Boolean = false,
     val highContrast: Boolean = false,
     val reduceMotion: Boolean = false,
+    val autoFullScreenReader: Boolean = false,
+    val customReaderBrightnessEnabled: Boolean = false,
+    val customReaderBrightness: Float = 0.72f,
     val nightDimmerEnabled: Boolean = false,
     val nightDimmerLevel: Float = 0.45f,
     val readerGrayscale: Boolean = false,
@@ -57,9 +69,14 @@ data class BackupPreferencesDto(
     val tapZonePreset: String = TapZonePreset.STANDARD.name,
     val autoFitDoubleSpreads: Boolean = true,
     val shakeToSurprise: Boolean = false,
+    val readerPageTurnDepth: Boolean = true,
     val volumeKeysNavigation: Boolean = true,
     val invertVolumeKeys: Boolean = false,
     val keepScreenOn: Boolean = true,
+    val readerHapticFeedback: Boolean = true,
+    val confirmExitReader: Boolean = false,
+    val homeClickBehavior: String = HomeClickBehavior.OPEN_DETAILS.name,
+    val autoScanOnStartup: Boolean = true,
 )
 
 @Serializable
@@ -495,9 +512,17 @@ internal fun UserPreferences.toBackupDto(): BackupPreferencesDto = BackupPrefere
     useDynamicColor = useDynamicColor,
     palette = palette.name,
     dynamicCoverColors = dynamicCoverColors,
+    animationStyle = animationStyle.name,
+    homeCardDensity = homeCardDensity.name,
+    showHomeFormatBadges = showHomeFormatBadges,
+    showHomeProgressBars = showHomeProgressBars,
+    uiTextScale = uiTextScale.name,
     accessibleFont = accessibleFont,
     highContrast = highContrast,
     reduceMotion = reduceMotion,
+    autoFullScreenReader = autoFullScreenReader,
+    customReaderBrightnessEnabled = customReaderBrightnessEnabled,
+    customReaderBrightness = customReaderBrightness,
     nightDimmerEnabled = nightDimmerEnabled,
     nightDimmerLevel = nightDimmerLevel,
     readerGrayscale = readerGrayscale,
@@ -508,24 +533,40 @@ internal fun UserPreferences.toBackupDto(): BackupPreferencesDto = BackupPrefere
     tapZonePreset = tapZonePreset.name,
     autoFitDoubleSpreads = autoFitDoubleSpreads,
     shakeToSurprise = shakeToSurprise,
+    readerPageTurnDepth = readerPageTurnDepth,
     volumeKeysNavigation = volumeKeysNavigation,
     invertVolumeKeys = invertVolumeKeys,
     keepScreenOn = keepScreenOn,
+    readerHapticFeedback = readerHapticFeedback,
+    confirmExitReader = confirmExitReader,
+    homeClickBehavior = homeClickBehavior.name,
+    autoScanOnStartup = autoScanOnStartup,
 )
 
 private inline fun <reified E : Enum<E>> String.asBackupEnum(fallback: E): E =
     enumValues<E>().firstOrNull { it.name == this } ?: fallback
 
 internal fun BackupPreferencesDto.toDomain(): UserPreferences {
+    val resolvedAnim = animationStyle.asBackupEnum(
+        if (reduceMotion) AnimationStyle.REDUCED else AnimationStyle.FANTASY_FLUID,
+    )
     return UserPreferences(
         themeMode = themeMode.asBackupEnum(ThemeMode.SYSTEM),
         amoledBlack = amoledBlack,
         useDynamicColor = useDynamicColor,
         palette = palette.asBackupEnum(AppPalette.INDACO),
         dynamicCoverColors = dynamicCoverColors,
+        animationStyle = resolvedAnim,
+        homeCardDensity = homeCardDensity.asBackupEnum(HomeCardDensity.BALANCED),
+        showHomeFormatBadges = showHomeFormatBadges,
+        showHomeProgressBars = showHomeProgressBars,
+        uiTextScale = uiTextScale.asBackupEnum(UiTextScale.DEFAULT),
         accessibleFont = accessibleFont,
         highContrast = highContrast,
-        reduceMotion = reduceMotion,
+        reduceMotion = reduceMotion || resolvedAnim == AnimationStyle.REDUCED,
+        autoFullScreenReader = autoFullScreenReader,
+        customReaderBrightnessEnabled = customReaderBrightnessEnabled,
+        customReaderBrightness = customReaderBrightness.coerceIn(0.05f, 1f),
         nightDimmerEnabled = nightDimmerEnabled,
         nightDimmerLevel = nightDimmerLevel.coerceIn(0f, 1f),
         readerGrayscale = readerGrayscale,
@@ -536,8 +577,13 @@ internal fun BackupPreferencesDto.toDomain(): UserPreferences {
         tapZonePreset = tapZonePreset.asBackupEnum(TapZonePreset.STANDARD),
         autoFitDoubleSpreads = autoFitDoubleSpreads,
         shakeToSurprise = shakeToSurprise,
+        readerPageTurnDepth = readerPageTurnDepth,
         volumeKeysNavigation = volumeKeysNavigation,
         invertVolumeKeys = invertVolumeKeys,
         keepScreenOn = keepScreenOn,
+        readerHapticFeedback = readerHapticFeedback,
+        confirmExitReader = confirmExitReader,
+        homeClickBehavior = homeClickBehavior.asBackupEnum(HomeClickBehavior.OPEN_DETAILS),
+        autoScanOnStartup = autoScanOnStartup,
     )
 }

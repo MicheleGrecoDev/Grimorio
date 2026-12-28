@@ -64,6 +64,7 @@ data class ReaderUiState(
     val isFolderLevelOverride: Boolean = false,
     val bookmarkedPages: Set<Int> = emptySet(),
     val isHudVisible: Boolean = true,
+    val isFullScreen: Boolean = false,
     val isSettingCover: Boolean = false,
     val isExternalDocument: Boolean = false,
     val snackbarMessage: String? = null,
@@ -615,11 +616,41 @@ class ReaderViewModel(
     }
 
     fun toggleHudVisibility() {
-        _uiState.update { it.copy(isHudVisible = !it.isHudVisible) }
+        _uiState.update { state ->
+            if (state.isFullScreen) {
+                state
+            } else {
+                state.copy(isHudVisible = !state.isHudVisible)
+            }
+        }
     }
 
     fun setHudVisibility(visible: Boolean) {
-        _uiState.update { it.copy(isHudVisible = visible) }
+        _uiState.update { state ->
+            if (visible) {
+                state.copy(isHudVisible = true, isFullScreen = false)
+            } else {
+                state.copy(isHudVisible = false)
+            }
+        }
+    }
+
+    fun enterFullScreen() {
+        _uiState.update {
+            it.copy(
+                isFullScreen = true,
+                isHudVisible = false,
+            )
+        }
+    }
+
+    fun exitFullScreen() {
+        _uiState.update {
+            it.copy(
+                isFullScreen = false,
+                isHudVisible = true,
+            )
+        }
     }
 
     fun toggleBookmarkOnCurrentPage() {

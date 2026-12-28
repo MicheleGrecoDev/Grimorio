@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Reader digitale universale open-source per Android (Manga, Comics occidentali, Ebook EPUB e PDF)</strong><br/>
-  100% Local-First • Privacy-First • Non-Distruttivo • Material 3 Expressive
+  100% Local-First • Privacy-First • Non-Distruttivo • Material 3 Expressive &amp; Fantasy Fluid Motion
 </p>
 
 <p align="center">
@@ -23,13 +23,13 @@
 
 ## 📲 Scarica e Installa su Smartphone Android
 
-Puoi scaricare direttamente l'ultimo pacchetto **APK firmato (`grimorio-v1.0.0-universal.apk`)** dal tuo smartphone Android visitando la pagina ufficiale delle Release:
+Puoi scaricare direttamente l'ultimo pacchetto **APK firmato (`grimorio-v1.3.0-universal.apk`)** dal tuo smartphone Android visitando la pagina ufficiale delle Release:
 
 👉 **[Scarica l'ultimo APK di Grimorio da GitHub Releases](https://github.com/MicheleGrecoDev/Grimorio/releases/latest)**
 
-1. Dal tuo smartphone apri il link qui sopra e tocca il file **`grimorio-v1.0.0-universal.apk`** sotto la voce *Assets*.
+1. Dal tuo smartphone apri il link qui sopra e tocca il file **`grimorio-v1.3.0-universal.apk`** sotto la voce *Assets*.
 2. Apri il file scaricato e conferma l'installazione.
-3. Per gli aggiornamenti futuri ti basterà aprire **Grimorio → Impostazioni → Info e aggiornamenti → Controlla aggiornamenti** direttamente dall'app!
+3. Per gli aggiornamenti futuri ti basterà toccare **"Aggiorna app"** in alto nella Home oppure aprire **Impostazioni → Informazioni → Aggiorna** direttamente dall'app!
 
 <p align="center">
   <img src="docs/images/recap.jpeg" alt="Grimorio — Leggi in ogni formato con Material 3 Expressive" width="100%" />
@@ -41,7 +41,7 @@ Puoi scaricare direttamente l'ultimo pacchetto **APK firmato (`grimorio-v1.0.0-u
 1. [Filosofia e Vincoli Architetturali](#1-filosofia-e-vincoli-architetturali)
 2. [Requisiti di Sistema e di Sviluppo](#2-requisiti-di-sistema-e-di-sviluppo)
 3. [Come Avviare e Compilare il Progetto](#3-come-avviare-e-compilare-il-progetto)
-4. [Come Funziona Grimorio](#4-come-funziona-grimorio)
+4. [Funzionalità Principali](#4-funzionalità-principali)
 5. [Architettura del Codice e Database Room](#5-architettura-del-codice-e-database-room)
 6. [Pubblicazione Automatica Nuove Release (CI/CD)](#6-pubblicazione-automatica-nuove-release-cicd)
 7. [Changelog Versione per Versione](#7-changelog-versione-per-versione)
@@ -53,13 +53,11 @@ Puoi scaricare direttamente l'ultimo pacchetto **APK firmato (`grimorio-v1.0.0-u
 
 **Grimorio** nasce per offrire un'esperienza di lettura locale di livello flagship su Android rispettando tre principi non negoziabili:
 
-- **100% Local-First & Privacy-First:** Nessun account, nessun cloud, nessun SDK di analisi o telemetria, zero chiamate di rete all'avvio o in background. Il permesso `android.permission.INTERNET` viene utilizzato **esclusivamente** su azione manuale esplicita dell'utente in due soli casi:
-  1. Pulsante *"Controlla aggiornamenti"* (interrogazione delle release ufficiali su `MicheleGrecoDev/Grimorio`).
-  2. Schermata *"Grimorio Wi-Fi Drop"* (server HTTP LAN locale attivo unicamente finché la schermata resta visibile in primo piano e spento istantaneamente in `ON_STOP`).
-- **Invariante Non-Distruttiva:** I file originali nella cartella selezionata dall'utente tramite Android Storage Access Framework (**SAF**) non vengono **mai** spostati, rinominati, riconvertiti o modificati. Qualsiasi personalizzazione di titolo, autore, serie, numero volume, categoria o copertina viene salvata come override nel database locale (`isUserEdited = true`) e protetta durante tutte le scansioni future.
+- **100% Local-First & Privacy-First:** Nessun account, nessun cloud, nessun SDK di analisi o telemetria, zero chiamate di rete all'avvio o in background. Il permesso `android.permission.INTERNET` viene utilizzato **esclusivamente** su azione manuale esplicita dell'utente quando tocca *"Aggiorna app"* (interrogazione delle release ufficiali su `MicheleGrecoDev/Grimorio`).
+- **Invariante Non-Distruttiva (Permesso SAF `READ`-Only):** Grimorio richiede esclusivamente il permesso di lettura (`FLAG_GRANT_READ_URI_PERMISSION`) sull'unica cartella libreria scelta dall'utente (`rootFolderUri`). I file originali non vengono **mai** spostati, rinominati, riconvertiti o modificati. Qualsiasi personalizzazione di titolo, autore, serie, numero volume, categoria o copertina viene salvata nel database locale (`isUserEdited = true`) e protetta durante tutte le scansioni future.
 - **SAF Random-Access ad Alte Prestazioni:**
-  - **Zero `DocumentFile.listFiles()`:** La scansione ricorsiva interroga direttamente `ContentResolver` tramite `DocumentsContract.buildChildDocumentsUriUsingTree(...)` leggendo tutte le colonne metadati in bulk.
-  - **Zero copie intere in cache:** Gli archivi `CBZ`/`ZIP`, `EPUB` e i documenti `PDF` vengono aperti in sola lettura tramite `ParcelFileDescriptor` (`"r"`) + `FileChannel` (`SeekableByteChannel`) per l'accesso diretto random-access alle singole pagine, con decodifica subsampled e tiling regionale (`BitmapRegionDecoder` / `PdfRenderer` + `Matrix`) anti-`OutOfMemoryError`.
+  - **Zero `DocumentFile.listFiles()`:** La scansione ricorsiva (`SafFastScanner`) interroga direttamente `ContentResolver` tramite `DocumentsContract.buildChildDocumentsUriUsingTree(...)` rilevando i volumi per estensione case-insensitive (`.cbz`, `.cbr`, `.zip`, `.pdf`, `.epub`).
+  - **Zero copie su disco per file locali:** Gli archivi `CBZ`/`ZIP`, `CBR` (RAR4), `EPUB` e i documenti `PDF` vengono aperti in sola lettura tramite `ParcelFileDescriptor` (`"r"`) e `PfdSeekableByteChannel` (`Os.pread` GC-safe), con decodifica subsampled e tiling regionale ad alta definizione (`BitmapRegionDecoder` / `PdfRenderer` + `Matrix`) anti-`OutOfMemoryError`.
 
 ---
 
@@ -67,14 +65,13 @@ Puoi scaricare direttamente l'ultimo pacchetto **APK firmato (`grimorio-v1.0.0-u
 
 ### Dispositivo Android (Runtime)
 - **Sistema Operativo:** Android 8.0 Oreo (**Min SDK 26**) o superiore (Target SDK 35, Compile SDK 37).
-- **Formati supportati:** `.cbz`, `.zip` (con ordinamento naturale delle pagine e `ComicInfo.xml`), `.pdf` (nativo vettoriale), `.epub` (EPUB 2 & EPUB 3 `.opf` + capitoli XHTML e illustrazioni).
+- **Formati supportati:** `.cbz`, `.cbr` (RAR4 e ZIP-disguised), `.zip` (con ordinamento naturale delle pagine e `ComicInfo.xml`), `.pdf` (nativo vettoriale), `.epub` (EPUB 2 & EPUB 3 `.opf` + capitoli XHTML e illustrazioni).
+- **Integrazione di sistema "Apri con":** Grimorio si registra come lettore di sistema Android per aprire istantaneamente file `.cbz`, `.cbr`, `.pdf`, `.epub` e `.zip` da qualsiasi File Manager o app esterna, anche fuori dalla cartella libreria.
 
 ### Ambiente di Sviluppo (Build)
 - **IDE consigliato:** Android Studio **2025.3 / 2026.x+** (con JetBrains Runtime **JBR 25** incluso).
-- **JDK:**
-  - Il daemon Gradle (`Gradle 9.6.0` + `AGP 9.5.3`) utilizza **JDK 25** (scaricabile automaticamente tramite toolchain o fornito dal JBR di Android Studio).
-  - Il bytecode Android compilato mantiene compatibilità **JVM Target 17**.
-- **Android SDK:** Piattaforma **API 37** (Compile SDK) + Build-Tools aggiornati installati tramite SDK Manager.
+- **JDK:** Il daemon Gradle (`Gradle 9.6.0` + `AGP 9.5.3`) utilizza **JDK 25**; il bytecode Android compilato mantiene compatibilità **JVM Target 17**.
+- **Android SDK:** Piattaforma **API 37** (Compile SDK).
 
 ---
 
@@ -86,7 +83,7 @@ git clone https://github.com/MicheleGrecoDev/Grimorio.git
 cd Grimorio
 ```
 1. Apri **Android Studio** e seleziona **Open** scegliendo la cartella `Grimorio`.
-2. Attendi il completamento del **Gradle Sync** (Android Studio genererà automaticamente `local.properties` con il percorso del tuo SDK).
+2. Attendi il completamento del **Gradle Sync**.
 3. Seleziona un dispositivo fisico o un emulatore (API 26+) e premi **Run (`▶`)**.
 
 ### B. Da Riga di Comando (Terminale)
@@ -95,10 +92,10 @@ cd Grimorio
 # 1. Eseguire tutta la suite di Unit Test (JUnit 4)
 ./gradlew testDebugUnitTest
 
-# 2. Compilare l'APK di Debug (generato in app/build/outputs/apk/debug/)
+# 2. Compilare l'APK di Debug (app/build/outputs/apk/debug/)
 ./gradlew assembleDebug
 
-# 3. Installare direttamente su un dispositivo/emulatore collegato via ADB
+# 3. Installare su un dispositivo/emulatore collegato via ADB
 ./gradlew installDebug
 
 # 4. Compilare l'APK di Release ottimizzato con R8 / Resource Shrinking
@@ -107,104 +104,89 @@ cd Grimorio
 
 ---
 
-## 4. Come Funziona Grimorio
+## 4. Funzionalità Principali
 
-### 1. Onboarding, Scansione Differenziale & Riconoscimento File Spostati
-- Al primo avvio scegli la cartella principale dei tuoi libri tramite il selettore di sistema (`ACTION_OPEN_DOCUMENT_TREE`), oppure **ripristina subito un backup `.zip` locale** prima ancora di selezionare la cartella.
-- `LibrarySyncWorker` (WorkManager) avvia la scansione in background senza bloccare la UI:
-  - Confronta `(uri, fileSize, lastModified)` per saltare in `O(1)` i file invariati senza riaprire gli archivi.
-  - Calcola un **`partialHash` ultraveloce** (primi 64 KB + ultimi 64 KB + dimensione totale) per riconoscere automaticamente i volumi spostati o rinominati in altre sottocartelle, preservando progressi, segnalibri, note e metadati modificati.
-  - Estrae metadati offline da `ComicInfo.xml` (CBZ/ZIP), pacchetti `.opf` (EPUB 2/3), dizionari PDF e `SmartFilenameParser` (Regex per tag scanlation/volumi), rilevando anche copertine esterne `cover.jpg` / `cover.png` / `folder.jpg` / `folder.png` nelle sottocartelle.
+### 1. Cartella Libreria Unica & Scanner Differenziale a Doppia Fase
+- **Unica cartella radice (`rootFolderUri`):** Configurabile al primo avvio (Onboarding) e modificabile in qualsiasi momento da **Impostazioni → Cartella libreria (SAF)**, con supporto al ripristino pre-scansione da backup locale `.zip`.
+- **Pipeline a 2 fasi istantanea (`DifferentialLibraryScanner`):**
+  - *Fase 1 (Indicizzazione lampo):* Inserisce immediatamente in Room tutti i nuovi file rilevati tramite `SmartFilenameParser` (compatibile con il motore regex ICU di Android ART) così la Home si popola in pochi millisecondi, ricollegando automaticamente i file spostati o rinominati tramite `partialHash` (`SHA-256` su primi 64 KB + ultimi 64 KB + dimensione).
+  - *Fase 2 (Arricchimento background):* Estrae metadati embedded (`ComicInfo.xml`, `.opf`, PDF `/Info`), genera miniature copertina WebP (supportando anche `cover.jpg`/`folder.png` di cartella) e calcola il numero totale di pagine.
 
-### 2. Home / Libreria, Smart Shelves & Scaffale Protetto
-- **Carosello "Continua a leggere"** con barra di avanzamento e ripresa immediata.
-- **Vista Tutti i File vs Vista Cartelle/Serie** con conteggio volumi completati e anteprima copertine.
-- **Floating Toolbar Material 3 Expressive** in basso per filtrare (*Tutti*, *Manga*, *Comics*, *Libri*), cercare istantaneamente e ordinare con **Natural Sort** (`Vol. 2` prima di `Vol. 10`).
-- **Scaffali Dinamici (Smart Shelves):** *Letture brevi* ($\le 60$ pagine), *Dimenticati* (fermi da oltre 30 giorni), *Appena aggiunti*.
-- **"Sorprendimi":** Icona dado nella barra superiore (o **scuotimento fisico del telefono** tramite accelerometro se attivato) per estrarre un volume `UNREAD` casuale filtrabile per categoria.
-- **Scaffale Protetto:** Tieni premuto a lungo sul titolo **"Grimorio"** in Home (oppure aprilo dal menu o da *Impostazioni*) per accedere tramite **`BiometricPrompt`** (impronta, volto o PIN di sistema) alle sottocartelle nascoste. I volumi protetti spariscono da Home, Ricerca, Cronologia, Smart Shelves e Scrapbook, e l'area si riblocca automaticamente in `ON_STOP`.
+### 2. Home Editoriale, Animazioni "Fantasy / Grimorio" & Scheda Contenuto
+- **Home organizzata per esperienza di lettura:**
+  - **Hero Card *"In lettura"*** con avanzamento rapido e sottile bordo luminoso animato (lavanda/oro antico).
+  - **I miei libri** (file singoli EPUB / PDF con densità card personalizzabile *Compatta / Bilanciata / Ampia* e badge/barre opzionali).
+  - **I miei comics** e **I miei manga** raggruppati automaticamente per cartelle di serie con ordinamento naturale dei volumi (`Vol. 01`, `Vol. 02`, …, `Vol. 10`).
+- **Scheda Contenuto completa (`DetailsScreen`):** Transizioni Shared Element sulla copertina, **Colore Dinamico estratto dalla copertina**, conteggio pagine (`Pagina X di Y`), **stima intelligente del tempo di lettura**, selettore rapido stato (`Da iniziare`, `In corso`, `Terminato`), segnalibri salvati ed editor non-distruttivo di metadati e copertina.
+- **Fisica e Micro-interazioni Fantasy:** Transizioni tra schermate a molla morbida (`spring` + slide + fade + micro-scale `0.96f → 1f`), pressione elastica (`0.97f`) su card e pulsanti, apparizione a cascata (*staggered entry*) e rispetto istantaneo dell'opzione *"Ridotte (0ms)"* e di `ANIMATOR_DURATION_SCALE` di sistema.
 
-### 3. Scheda Dettaglio Volume & Cronologia a 2 Livelli
-- **Transizioni Shared Element** fluide sulla copertina e **Colore Dinamico estratto dalla copertina** (`Palette` → schema tonale M3).
-- Mostra il **percorso leggibile in memoria SAF**, l'avanzamento esatto, lo **stato interattivo** (`Da iniziare`, `In corso`, `Terminato`) e la **stima del tempo rimanente** calcolata sulla tua velocità media di lettura reale registrata in locale.
-- Editor **Modifica Metadati & Copertina** non-distruttivo, accesso rapido al **Glossario della Serie** e ai ritagli **Scrapbook** del volume.
-- **Cronologia Letture** raggruppata per data (*Oggi*, *Ieri*, *Questa settimana*, *Mese scorso*, *Più vecchi*) con **cancellazione a 2 livelli** (rimuovi solo le sessioni dalla cronologia oppure azzera anche la pagina corrente del volume, oltre a *"Cancella tutta la cronologia"*).
+### 3. Lettore Full-Screen Immersivo & Zoom/Pan Libero Anti-Conflitto
+- **Schermo Intero Reale:** Pulsante dedicato nella barra superiore (e opzione di *Avvio automatico a schermo intero*) che nasconde Status Bar, Navigation Bar (`WindowInsetsControllerCompat` con `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`) e controlli HUD lasciando il 100% del display alla tavola. Un tocco centrale mostra la pillola flottante discreta *"Esci da schermo intero"*, mentre il gesto *Indietro* esce prima dallo schermo intero senza chiudere il volume.
+- **Pinch-to-Zoom (`1x..5x`) & Pan Libero Anti-Conflitto:**
+  - Blocco automatico dello swipe di `HorizontalPager` / `LazyColumn` quando `scale > 1.05f` (nessun cambio pagina accidentale mentre esplori una tavola zoomata) con clamping dinamico preciso ai bordi reali dell'immagine e caricamento tile HD (`renderPageRegion`).
+  - **Doppio tap a molla (`1x ↔ 2.5x`)** centrato esattamente sul punto toccato e reset automatico a `1x` al cambio pagina.
+  - **Curva di profondità e parallasse** durante lo sfoglio delle pagine (disattivabile).
+- **Strumenti Next-Gen & QoL in Lettura:**
+  - Direzioni **Destra → Sinistra (RTL)**, **Sinistra → Destra (LTR)** e **Verticale (Webtoon)** salvabili per singolo volume o intera cartella/serie.
+  - **Luminosità dedicata nel lettore**, **Tinta Carta Calda** (*Avorio*, *Pergamena*, *Grigio caldo*), **Dimmer Notturno** sotto la luminosità minima hardware, **Scala di Grigi** e **Dark Mode Intelligente Manga B/N**.
+  - **Smart Panel View** offline (navigazione guidata vignetta per vignetta), **Auto-Crop margini**, adattamento automatico **Tavole Doppie**, **Quick Peek** (pagine/mappe fissate richiamabili dal bordo), **Glossario Personale della Serie**, **Tasti Volume** (+ inversione), **Feedback Aptico** e **Conferma Uscita**.
 
-### 4. Reader Universale Immersivo (Next-Gen)
-- **Modalità di lettura:** **RTL** (Manga), **LTR** (Comics, PDF, EPUB) e **Verticale Continuo** (Webtoon), salvabili per singolo volume o per intera cartella/serie.
-- **Zoom & Subsampling Anti-OOM:** Pinch-to-zoom fino a `5x` e doppio tocco elastico con caricamento dinamico ad alta definizione della sola porzione visibile (`renderPageRegion`).
-- **Aree di tocco (Tap Zones) personalizzabili:** *Standard (L/R)*, *A forma di L (una mano)*, *Bordi ampi (35%)* o *Solo swipe*.
-- **Auto-Crop Margini & Double-Page Spreads:** Rifilo automatico offline dei bordi bianchi/neri delle scansioni (`MarginAutoCropper`) e adattamento panoramico automatico delle tavole doppie.
-- **Dark Mode Intelligente Manga B/N:** Analisi rapida `64x64px` in spazio colore HSV; inverte i toni su nero scuro/AMOLED **solo** sulle tavole monocromatiche, lasciando intatte copertine e pagine a colori.
-- **Tinta Carta (Color Grading GPU):** Filtro `Multiply` (*Avorio*, *Pergamena*, *Grigio Caldo*) con cursore di intensità.
-- **Smart Panel View (100% Offline):** Algoritmo ricorsivo XY-cut (`PanelDetector`) che individua automaticamente i margini/gutter delle vignette e permette di navigare vignetta per vignetta nell'ordine di lettura LTR o RTL.
-- **Quick Peek (Pin della Mappa):** Fissa mappe o schede personaggi e richiamale istantaneamente in sovrimpressione con uno **swipe orizzontale dal bordo destro** o tenendo premuto il chip laterale.
-- **Azioni rapide in-reader:** Segnalibri, *"Imposta questa pagina come copertina"*, **Glossario Personale della Serie** e **Cattura Scrapbook** (ritaglio vignetta interattivo con riquadro trascinabile e preset vignette rilevate, pagina intera o citazione testuale).
-
-### 5. Collezionismo, Statistiche Heatmap & Utility Local-First
-- **Ordini di Lettura (Reading Orders):** Playlist trasversali tra cartelle diverse (es. crossover Comics) riordinabili con **Drag & Drop** + pulsante automatico *"Prossimo nell'ordine"* a fine volume nel Reader.
-- **Galleria Scrapbook:** Raccolta raggruppata per opera di vignette, tavole e citazioni con note personali, salto diretto alla pagina ed **esportazione PNG** tramite `FileProvider`.
-- **Statistiche Locali:** **Calendario Heatmap** a 20 settimane in stile GitHub, **velocità media (pagine/ora)**, pagine totali, tempo di lettura e serie di giorni consecutivi (*streak*).
-- **Motore Temi & Accessibilità:** Anteprima live in tempo reale, *Sistema / Chiaro / Scuro* + **Nero Puro AMOLED (`#000000`)**, **Monet** + 6 palette OKLCH (*Grimorio Indaco*, *Pergamena & Seppia*, *Foresta*, *Cremisi*, *Lavanda*, *Monocromo*), font ad alta leggibilità **Atkinson Hyperlegible**, **Contrasto Elevato** (`1.dp`), **Riduci Animazioni**, **Filtro Lettura Notturna** (dimmer software sotto la luminosità minima hardware), **Scala di Grigi**, **Tasti Volume** (+ inversione) e supporto completo **TalkBack**.
-- **Grimorio Wi-Fi Drop:** Server HTTP LAN locale con **QR Code generato 100% offline** e interfaccia web Drag & Drop embedded in `assets/wifidrop/index.html`. Scrive i nuovi file direttamente in SAF (con deduplicazione automatica del nome per non sovrascrivere mai nulla) e avvia subito la scansione differenziale.
-- **Backup `.zip` & GitHub Updater:** Esportazione/ripristino completo `.zip` (funzionante anche in Onboarding pre-scansione grazie al ricollegamento via `partialHash`) e controllo manuale degli aggiornamenti su GitHub Releases (`MicheleGrecoDev/Grimorio`) con selezione automatica dell'APK per ABI (`arm64-v8a` / `universal`).
+### 4. Impostazioni Complete (Estetica, QoL e Utilizzo)
+Riorganizzate in 4 sezioni chiare su Jetpack DataStore (`UserPreferencesRepository`):
+- **Aspetto & Estetica:** *Tema* (*Sistema / Chiaro / Scuro* + **Nero Puro AMOLED `#000000`**), *Colore principale* (**Monet** + palette OKLCH *Grimorio Viola*, *Pergamena & Oro*, *Foresta*, *Cremisi*, *Lavanda*, *Monocromo*), *Colore dinamico da copertina*, *Stile animazioni* (*Fantasy Fluido / Essenziale / Ridotte 0ms*), *Layout libreria Home* e *Dimensione testo UI & Font Alta Leggibilità (Atkinson Hyperlegible)*.
+- **Lettura & Quality of Life:** Direzione e adattamento predefiniti, *Avvio automatico a schermo intero*, *Luminosità dedicata*, *Filtro comfort visivo*, *Mantieni schermo acceso*, *Tasti volume*, *Feedback aptico* e *Conferma uscita dal lettore*.
+- **Libreria & Utilizzo:** *Cartella libreria (SAF)*, *Comportamento al clic in Home* (*Apri Scheda Contenuto* o *Apri subito nel Lettore*), *Scansione automatica all'avvio* e *Gestione cache copertine & Backup `.zip`*.
+- **Informazioni:** Versione corrente, controllo aggiornamenti GitHub Releases on-demand e crediti.
 
 ---
 
 ## 5. Architettura del Codice e Database Room
 
-La codebase adotta **Clean Architecture + MVVM reattivo (`StateFlow` / Coroutines)** organizzata in layer rigorosi all'interno di `app/src/main/kotlin/com/grimorio/`:
+La codebase adotta **Clean Architecture + MVVM reattivo (`StateFlow` / Coroutines)** in `app/src/main/kotlin/com/grimorio/`:
 
 | Layer / Package | Responsabilità Principale |
 | :--- | :--- |
-| `app.di`, `app.navigation`, `app.ui.theme` | `AppContainer` DI zero-reflection, `GrimorioNavHost` type-safe con `SharedTransitionLayout`, sistema temi OKLCH/AMOLED/Expressive e icone vettoriali `GrimorioIcons`. |
-| `core.model`, `core.preferences` | Modelli di dominio puri, `NaturalSortComparator`, `UserPreferencesRepository` su Jetpack DataStore. |
-| `core.database` | `GrimorioDatabase` (Room SQLite v3 + KSP + schemi JSON esportati e migrazioni `MIGRATION_1_2`, `MIGRATION_2_3`) con 11 tabelle: `library_items`, `reading_progress`, `reader_settings_overrides`, `bookmarks`, `reading_history`, `reading_orders`, `reading_order_items`, `scrapbook_entries`, `series_notes`, `pinned_references`, `hidden_folders`. |
-| `core.storage`, `core.metadata`, `core.updater` | `SafFastScanner`, `PartialFileHasher`, `DifferentialLibraryScanner`, `LibrarySyncWorker`, `CoverCacheManager` (WebP + `cover.jpg`/`folder.png`), `ScrapbookStorageManager`, `LocalBackupManager` (`.zip`), parser `ComicInfoXmlParser`, `EpubOpfParser`, `PdfMetadataExtractor`, `SmartFilenameParser` e `GitHubUpdaterRepository`. |
-| `engine.api`, `engine.comic`, `engine.pdf`, `engine.ebook`, `engine.image` | Contratto random-access `ReaderEngine`, `ReaderPageCoilFetcher` (Coil 3), `ComicReaderEngine`, `PdfReaderEngine`, `EpubReaderEngine`, `PageColorAnalyzer`, `PanelDetector`, `MarginAutoCropper`. |
-| `feature.*` | `onboarding`, `library`, `details`, `reader`, `glossary`, `collections` (Scrapbook + Statistiche Heatmap), `orders`, `history`, `protectedshelf`, `wifidrop`, `settings`. |
+| `app.di`, `app.navigation`, `app.ui.*` | `AppContainer` DI zero-reflection, `GrimorioNavHost` type-safe con `SharedTransitionLayout` e `ExternalReaderDestination`, temi OKLCH/AMOLED/Expressive, modificatori `GrimorioMotion` e icone vettoriali `GrimorioIcons`. |
+| `core.model`, `core.preferences` | Modelli di dominio, `NaturalSortComparator`, `SafPathFormatter`, `UserPreferences` e `UserPreferencesRepository` su Jetpack DataStore. |
+| `core.database` | `GrimorioDatabase` (Room SQLite v4 + KSP + schemi JSON esportati e migrazioni `MIGRATION_1_2`, `MIGRATION_2_3`, `MIGRATION_3_4`) per `library_items`, `reading_progress`, `reader_settings_overrides`, `bookmarks`, `reading_history`, `series_notes` e `pinned_references`. |
+| `core.storage`, `core.metadata`, `core.updater` | `SafFastScanner`, `PfdSeekableByteChannel`, `SeekableSafDescriptor`, `PartialFileHasher`, `DifferentialLibraryScanner`, `LibrarySyncScheduler`, `CoverCacheManager`, `LocalBackupManager` (`.zip`), parser metadati offline e `GitHubUpdaterRepository`. |
+| `engine.*` | `ReaderEngine`, `ReaderPageCoilFetcher` (Coil 3), `ComicReaderEngine` (CBZ/ZIP/CBR), `PdfReaderEngine`, `EpubReaderEngine`, `PageColorAnalyzer`, `PanelDetector`, `MarginAutoCropper`. |
+| `feature.*` | `onboarding`, `library`, `details`, `reader`, `glossary`, `settings`. |
 
 ---
 
 ## 6. Pubblicazione Automatica Nuove Release (CI/CD)
 
-La repository include due workflow GitHub Actions pronti all'uso:
-- **`.github/workflows/ci.yml`:** Esegue automaticamente tutti i test unitari e verifica la compilazione ad ogni push o Pull Request su `main`.
-- **`.github/workflows/release.yml`:** Ad ogni creazione di un tag Git con prefisso `v` (es. `git tag v1.1.0 && git push origin v1.1.0`) — oppure manualmente tramite il pulsante *Run workflow* su GitHub — compila l'APK di Release firmato con R8, calcola il checksum SHA-256 e pubblica automaticamente la nuova **GitHub Release** notificabile dall'updater interno dell'app.
+- **`.github/workflows/ci.yml`:** Esegue automaticamente unit test e `assembleDebug` ad ogni push o Pull Request su `main`.
+- **`.github/workflows/release.yml`:** Ad ogni push di un tag `v*` (es. `v1.3.0`), esegue i test, compila l'APK di Release firmato con R8, genera il checksum `.sha256` e pubblica la **GitHub Release** rilevabile dall'updater interno dell'app.
 
 ---
 
 ## 7. Changelog Versione per Versione
 
-### `v1.0.0` — Release Completa Next-Gen & Utility Local-First *(2026-12-25)*
-- **Motore EPUB & Pipeline Copertine Estesa:**
-  - Aggiunto supporto completo al formato `.epub` (`BookFormat.EPUB`), estrazione metadati/copertina/spine offline `EpubOpfParser` (EPUB 2 & EPUB 3 `.opf`) e motore `EpubReaderEngine` su `SeekableByteChannel` con impaginazione `StaticLayout` nitida a qualsiasi livello di zoom.
-  - Aggiunto rilevamento automatico delle copertine di cartella (`cover.jpg`, `cover.png`, `folder.jpg`, `folder.png`, `.webp`) in `SafFastScanner`, `CoverCacheManager` e `DifferentialLibraryScanner`.
-- **Database Room v3 & Reader Universale Potenziato:**
-  - Migrazione non-distruttiva `MIGRATION_2_3` con colonna `auto_crop` in `reader_settings_overrides` e algoritmo offline `MarginAutoCropper` integrato nella pipeline Coil 3.
-  - Aggiunti 4 preset **Tap Zones** personalizzabili (*Standard*, *A forma di L*, *Bordi ampi*, *Solo swipe*) e adattamento automatico delle **Double-Page Spreads**.
-  - Aggiunto gesto di **swipe orizzontale dal bordo** per richiamare le mappe fissate in *Quick Peek*.
-- **Collezionismo, Glossario Serie, Scrapbook & Statistiche Heatmap:**
-  - Implementato il **Glossario Personale della Serie** (`SeriesGlossarySheet`) richiamabile direttamente durante la lettura e dalla Scheda Dettaglio.
-  - Implementata la **Cattura Scrapbook** nel Reader (ritaglio vignetta interattivo con preset `PanelDetector`, pagina intera, citazione testuale) e la schermata **Galleria Scrapbook** raggruppata per opera con esportazione PNG via `FileProvider`.
-  - Implementata la schermata **Statistiche Locali** con **Calendario Heatmap** a 20 settimane, calcolo velocità media (pagine/ora), streak e **stima del tempo rimanente** nella Scheda Dettaglio.
-- **Backup `.zip`, Grimorio Wi-Fi Drop & Branding Definitivo:**
-  - Implementato `LocalBackupManager` per esportare e ripristinare l'intero ecosistema locale (incluso ripristino diretto dalla schermata **Onboarding** con ricollegamento automatico via `partialHash`).
-  - Implementato **Grimorio Wi-Fi Drop**: server HTTP LAN locale (`WifiDropServer`) vincolato rigorosamente al ciclo di vita della schermata (`ON_START`/`ON_STOP`), generatore **QR Code ISO/IEC 18004 100% offline** (`QrCodeGenerator`) e web app Drag & Drop embedded con scrittura streaming diretta in SAF.
-  - Integrata l'identità visiva ufficiale di Grimorio (Adaptive Icon Android + pipeline CI/CD firmata su `MicheleGrecoDev/Grimorio`).
+### `v1.3.0` — Lettore Full-Screen, Zoom Libero Anti-Conflitto, Animazioni Fantasy & Impostazioni QoL *(2026-12-28)*
+- **Lettore Full-Screen Reale & Gesti Avanzati:**
+  - Aggiunto pulsante dedicato **Schermo Intero** con `WindowInsetsControllerCompat` (Status Bar + Navigation Bar nascoste), pillola flottante discreta *"Esci da schermo intero"* al tap centrale e `BackHandler` che esce dallo schermo intero prima di chiudere il volume.
+  - Nuovo motore **Pinch-to-Zoom (`1x..5x`) & Pan libero** con blocco automatico dello scorrimento di `HorizontalPager` / `LazyColumn` quando `scale > 1.05f`, clamping dinamico ai bordi reali della pagina, doppio tap a molla (`1x ↔ 2.5x`) centrato sul punto toccato e reset automatico al cambio pagina.
+  - Risolto ogni troncamento nei pannelli Impostazioni Rapide di lettura con layout `FlowRow` adattivi e chip pillola anti-overflow (`minHeight = 40.dp`, `softWrap = false`).
+- **Animazioni "Fantasy / Grimorio" & Cura Estetica:**
+  - Transizioni schermate a molla morbida (`spring` + slide + fade + micro-scale `0.96f → 1f`), effetto profondità/parallasse nello sfoglio pagine, pressione elastica (`0.97f`), *staggered entry* e sottile bordo luminoso animato lavanda/oro sulla Hero Card *"In lettura"* e sulla CTA *"Apri nel lettore"*.
+- **Espansione Impostazioni QoL, Estetica e Utilizzo (DataStore):**
+  - Nuove opzioni per *Stile animazioni* (*Fantasy Fluido / Essenziale / Ridotte*), *Layout libreria Home* (densità card, badge formato, barre avanzamento), *Scala dimensione testo UI*, *Avvio automatico a schermo intero*, *Luminosità dedicata nel lettore*, *Filtro comfort visivo*, *Feedback aptico*, *Conferma uscita dal lettore*, *Comportamento al clic in Home*, *Scansione automatica all'avvio* e *Gestione/svuotamento cache copertine*.
 
-### `v0.2.0` — Material 3 Expressive, Accessibilità, Cronologia & Scaffali Intelligenti
-- Introdotto il motore temi **Material 3 Expressive** (`MotionScheme.expressive()`, Shared Element Transitions) con Anteprima Live, **Nero Puro AMOLED**, **Monet** + 6 palette OKLCH e **Colore Dinamico da Copertina**.
-- Suite completa di **Accessibilità per la lettura**: font *Atkinson Hyperlegible*, Contrasto Elevato, Riduci Animazioni, Filtro Notturno software, Scala di Grigi, Tasti Volume e descrizioni TalkBack.
-- Schema **Room v2** (`MIGRATION_1_2`) con **Cronologia Letture** raggruppata per data e cancellazione a 2 livelli, **Ordini di Lettura** con Drag & Drop, **Smart Shelves**, estrazione casuale **"Sorprendimi"** (dado + shake accelerometro) e **Scaffale Protetto** con `BiometricPrompt`.
-- Aggiunti nel Reader: **Dark Mode Intelligente Manga B/N** (`64x64` HSV), **Tinta Carta** (`Multiply`), **Smart Panel View** offline (`PanelDetector`) e **Quick Peek**.
-- Implementato l'aggiornamento manuale da **GitHub Releases** (`GitHubUpdaterRepository` + `SemanticVersion` + selezione ABI + `FileProvider`).
+### `v1.2.2` — Fix Regex ICU Android (`uq2`) & Flusso Permessi SAF `READ`-Only *(2026-12-28)*
+- Corretto pattern Regex in `SmartFilenameParser` per piena compatibilità con il motore ICU di Android ART in build Release R8.
+- Acquisizione sincrona esclusiva di `FLAG_GRANT_READ_URI_PERMISSION` su `OpenDocumentTree` ed eliminazione della race condition con `ON_RESUME` durante il cambio cartella.
 
-### `v0.1.0-mvp` — Fondamenta Local-First, Scanner SAF & Motori CBZ/PDF
-- Setup architettura Android (Min SDK 26, Jetpack Compose, Room v1, DataStore, WorkManager, Coil 3 offline).
-- Implementati `SafFastScanner` (`DocumentsContract.buildChildDocumentsUriUsingTree`), `PartialFileHasher` (64KB + 64KB + size) e `DifferentialLibraryScanner` non-distruttivo (`isUserEdited = true`).
-- Pipeline metadati offline (`ComicInfoXmlParser`, `PdfMetadataExtractor`, `SmartFilenameParser`) e cache copertine WebP (`CoverCacheManager`).
-- Implementati `ComicReaderEngine` (`SeekableByteChannel` + `NaturalSortComparator` + `BitmapRegionDecoder`) e `PdfReaderEngine` (`PdfRenderer` + `Matrix`), con lettore RTL/LTR/Webtoon e salvataggio progressi con debounce `500ms` + flush garantito in `ON_PAUSE`.
+### `v1.2.1` — Integrazione "Apri con Grimorio", `rootFolderUri` Unico & Scanner SAF a 2 Fasi *(2026-12-28)*
+- Aggiunti `<intent-filter>` completi in `AndroidManifest.xml` e gestione `ACTION_VIEW` in `onCreate` / `onNewIntent` per aprire `.cbz`, `.cbr`, `.pdf`, `.epub` e `.zip` esterni direttamente nel Lettore.
+- Unificato `rootFolderUri` in `UserPreferencesRepository`, introdotta pipeline SAF a 2 fasi per popolamento istantaneo della Home e risolto il reset offset POSIX `Os.lseek` sugli archivi `.cbr`.
+
+### `v1.2.0` – `v1.1.0` — Refactor UI/UX Figma in Material 3 Expressive
+- Redesign editoriale pulito della Home (*In lettura*, *I miei libri*, *I miei comics*, *I miei manga*), Scheda Contenuto con statistiche individuali, alleggerimento profondo delle dipendenze e transizioni Shared Element.
+
+### `v1.0.0` — Release Iniziale Universale Local-First
+- Motori random-access offline per `CBZ`/`ZIP`/`CBR`, `PDF` ed `EPUB` (EPUB 2/3), database Room con migrazioni non-distruttive, backup `.zip` locale e updater manuale da GitHub Releases.
 
 ---
 

@@ -20,6 +20,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -27,6 +29,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -108,12 +111,17 @@ import com.grimorio.app.ui.theme.GrimorioShapes
 import com.grimorio.app.ui.theme.GrimorioTheme
 import com.grimorio.app.ui.theme.LocalReduceMotion
 import com.grimorio.app.ui.theme.LocalUserPreferences
+import com.grimorio.app.ui.theme.elasticPressScale
+import com.grimorio.app.ui.theme.enchantedGrimorioBorder
 import com.grimorio.app.ui.theme.rememberBoundsTransform
+import com.grimorio.app.ui.theme.staggeredEntry
 import com.grimorio.core.model.BookCategory
 import com.grimorio.core.model.LibraryFolderGroup
 import com.grimorio.core.model.LibraryItem
 import com.grimorio.core.model.ReadingStatus
 import com.grimorio.core.model.util.NaturalSortComparator
+import com.grimorio.core.preferences.HomeCardDensity
+import com.grimorio.core.preferences.HomeClickBehavior
 import com.grimorio.feature.settings.SettingsViewModel
 import com.grimorio.feature.settings.UpdateReleaseBottomSheet
 import com.grimorio.feature.settings.UpdaterUiState
@@ -125,11 +133,13 @@ fun LibraryRoute(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onOpenDetails: (itemId: Long, origin: String) -> Unit,
+    onOpenReaderDirect: (itemId: Long) -> Unit = { onOpenDetails(it, "grid") },
     onOpenSettings: () -> Unit,
 ) {
     val container = LocalAppContainer.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val userPrefs = LocalUserPreferences.current
 
     val viewModel: LibraryViewModel = viewModel {
         LibraryViewModel(
@@ -169,11 +179,13 @@ fun LibraryRoute(
         },
     )
 
-    // Rilevamento automatico all'arrivo in Home e ripresa installazione APK se autorizzato
-    DisposableEffect(lifecycleOwner) {
+    // Rilevamento automatico all'arrivo in Home (se abilitato) e ripresa installazione APK se autorizzato
+    DisposableEffect(lifecycleOwner, userPrefs.autoScanOnStartup) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                container.syncScheduler.enqueueImmediateSync(replaceExisting = false)
+                if (userPrefs.autoScanOnStartup) {
+                    container.syncScheduler.enqueueImmediateSync(replaceExisting = false)
+                }
                 updaterViewModel.retryInstallIfPermitted(
                     onLaunchIntent = { intent -> runCatching { context.startActivity(intent) } },
                     autoOnly = true,
@@ -188,6 +200,14 @@ fun LibraryRoute(
         viewModel.closeSelectedFolder()
     }
 
+    val handlePrimaryItemClick: (Long, String) -> Unit = { itemId, origin ->
+        if (userPrefs.homeClickBehavior == HomeClickBehavior.OPEN_READER) {
+            onOpenReaderDirect(itemId)
+        } else {
+            onOpenDetails(itemId, origin)
+        }
+    }
+
     LibraryScreen(
         uiState = uiState,
         updaterState = updaterState,
@@ -195,6 +215,7 @@ fun LibraryRoute(
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope,
         onOpenDetails = onOpenDetails,
+        onPrimaryItemClick = handlePrimaryItemClick,
         onOpenFolder = viewModel::openFolder,
         onCloseFolder = viewModel::closeSelectedFolder,
         onPickLibraryFolder = {
@@ -233,6 +254,7 @@ fun LibraryScreen(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onOpenDetails: (itemId: Long, origin: String) -> Unit,
+    onPrimaryItemClick: (itemId: Long, origin: String) -> Unit = onOpenDetails,
     onOpenFolder: (String) -> Unit,
     onCloseFolder: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -252,7 +274,7 @@ fun LibraryScreen(
         onUpdaterSnackbarShown()
     }
 
-    // Transizione fluida Material 3 Expressive tra 01 · Home e 05/06 · Cartella Serie
+    // Transizione fluida Material 3 Expressive + molla Fantasy tra 01 · Home e 05/06 · Cartella Serie
     AnimatedContent(
         targetState = uiState.selectedFolderPath,
         transitionSpec = {
@@ -260,22 +282,66 @@ fun LibraryScreen(
                 EnterTransition.None togetherWith ExitTransition.None
             } else if (targetState != null) {
                 (slideInHorizontally(
-                    initialOffsetX = { it / 4 },
-                    animationSpec = tween(320, easing = FastOutSlowInEasing),
-                ) + fadeIn(tween(260, easing = FastOutSlowInEasing))) togetherWith
+                    initialOffsetX = { it / 7 },
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                ) + fadeIn(
+                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+                ) + scaleIn(
+                    initialScale = 0.96f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                )) togetherWith
                     (slideOutHorizontally(
-                        targetOffsetX = { -it / 6 },
-                        animationSpec = tween(280, easing = FastOutSlowInEasing),
-                    ) + fadeOut(tween(200, easing = FastOutSlowInEasing)))
+                        targetOffsetX = { -it / 9 },
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ) + fadeOut(
+                        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+                    ) + scaleOut(
+                        targetScale = 0.98f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ))
             } else {
                 (slideInHorizontally(
-                    initialOffsetX = { -it / 6 },
-                    animationSpec = tween(300, easing = FastOutSlowInEasing),
-                ) + fadeIn(tween(240, easing = FastOutSlowInEasing))) togetherWith
+                    initialOffsetX = { -it / 9 },
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                ) + fadeIn(
+                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+                ) + scaleIn(
+                    initialScale = 0.98f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                )) togetherWith
                     (slideOutHorizontally(
-                        targetOffsetX = { it / 4 },
-                        animationSpec = tween(280, easing = FastOutSlowInEasing),
-                    ) + fadeOut(tween(200, easing = FastOutSlowInEasing)))
+                        targetOffsetX = { it / 7 },
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ) + fadeOut(
+                        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+                    ) + scaleOut(
+                        targetScale = 0.96f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ))
             }
         },
         label = "home_series_transition",
@@ -300,7 +366,7 @@ fun LibraryScreen(
                     activeSeriesCategoryName = null
                     onCloseFolder()
                 },
-                onOpenDetails = { itemId -> onOpenDetails(itemId, "grid") },
+                onOpenDetails = { itemId -> onPrimaryItemClick(itemId, "grid") },
             )
         } else {
             HomeMainContent(
@@ -311,6 +377,7 @@ fun LibraryScreen(
                 sharedTransitionScope = sharedTransitionScope,
                 animatedVisibilityScope = animatedVisibilityScope,
                 onOpenDetails = onOpenDetails,
+                onPrimaryItemClick = onPrimaryItemClick,
                 onOpenSeriesFolder = { category, folderPath ->
                     activeSeriesCategoryName = category.name
                     onOpenFolder(folderPath)
@@ -335,6 +402,7 @@ private fun HomeMainContent(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onOpenDetails: (itemId: Long, origin: String) -> Unit,
+    onPrimaryItemClick: (itemId: Long, origin: String) -> Unit,
     onOpenSeriesFolder: (BookCategory, String) -> Unit,
     onPickLibraryFolder: () -> Unit,
     onCheckUpdatesClick: () -> Unit,
@@ -404,6 +472,7 @@ private fun HomeMainContent(
                             items = uiState.continueReading,
                             sharedTransitionScope = sharedTransitionScope,
                             animatedVisibilityScope = animatedVisibilityScope,
+                            onCardClick = { item -> onPrimaryItemClick(item.id, "carousel") },
                             onOpenContentDetails = { item -> onOpenDetails(item.id, "carousel") },
                         )
                     }
@@ -428,7 +497,7 @@ private fun HomeMainContent(
                                 books = singleBooks,
                                 sharedTransitionScope = sharedTransitionScope,
                                 animatedVisibilityScope = animatedVisibilityScope,
-                                onBookClick = { item -> onOpenDetails(item.id, "grid") },
+                                onBookClick = { item -> onPrimaryItemClick(item.id, "grid") },
                             )
                         }
                     }
@@ -449,15 +518,16 @@ private fun HomeMainContent(
                         )
                     }
                 } else {
-                    items(
+                    itemsIndexed(
                         items = comicSeriesGroups,
-                        key = { "comic_series_${it.folderPath}" },
-                    ) { group ->
+                        key = { _, g -> "comic_series_${g.folderPath}" },
+                    ) { idx, group ->
                         GrimorioSeriesCard(
                             title = group.displayName,
                             subtitle = formatSeriesRangeAndFormats(group.items),
                             isComicsAccent = true,
                             onClick = { onOpenSeriesFolder(BookCategory.COMIC, group.folderPath) },
+                            modifier = Modifier.staggeredEntry(idx + 1),
                         )
                     }
                 }
@@ -474,15 +544,16 @@ private fun HomeMainContent(
                         SectionEmptyHintCard("Nessuna serie manga rilevata nella cartella.")
                     }
                 } else {
-                    items(
+                    itemsIndexed(
                         items = mangaSeriesGroups,
-                        key = { "manga_series_${it.folderPath}" },
-                    ) { group ->
+                        key = { _, g -> "manga_series_${g.folderPath}" },
+                    ) { idx, group ->
                         GrimorioSeriesCard(
                             title = group.displayName,
                             subtitle = formatSeriesRangeAndFormats(group.items),
                             isComicsAccent = false,
                             onClick = { onOpenSeriesFolder(BookCategory.MANGA, group.folderPath) },
+                            modifier = Modifier.staggeredEntry(idx + 2),
                         )
                     }
                 }
@@ -700,6 +771,7 @@ private fun InReadingHeroSection(
     items: List<LibraryItem>,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
+    onCardClick: (LibraryItem) -> Unit,
     onOpenContentDetails: (LibraryItem) -> Unit,
 ) {
     if (items.size == 1) {
@@ -707,6 +779,7 @@ private fun InReadingHeroSection(
             item = items.first(),
             sharedTransitionScope = sharedTransitionScope,
             animatedVisibilityScope = animatedVisibilityScope,
+            onCardClick = { onCardClick(items.first()) },
             onOpenContentDetails = { onOpenContentDetails(items.first()) },
         )
     } else {
@@ -721,6 +794,7 @@ private fun InReadingHeroSection(
                     item = item,
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope,
+                    onCardClick = { onCardClick(item) },
                     onOpenContentDetails = { onOpenContentDetails(item) },
                 )
             }
@@ -753,20 +827,27 @@ private fun InReadingHeroCard(
     item: LibraryItem,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
+    onCardClick: () -> Unit,
     onOpenContentDetails: () -> Unit,
 ) {
     val ext = GrimorioTheme.extendedColors
     val highContrast = LocalUserPreferences.current.highContrast
+    val heroInteraction = remember { MutableInteractionSource() }
 
     Card(
-        onClick = onOpenContentDetails,
+        onClick = onCardClick,
+        interactionSource = heroInteraction,
         shape = GrimorioShapes.HeroCard,
         border = if (highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
         colors = CardDefaults.cardColors(
             containerColor = ext.heroContainer,
             contentColor = ext.onHeroContainer,
         ),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .staggeredEntry(0)
+            .elasticPressScale(heroInteraction)
+            .enchantedGrimorioBorder(shape = GrimorioShapes.HeroCard, borderWidth = 1.5.dp),
     ) {
         Row(
             modifier = Modifier
@@ -885,23 +966,34 @@ private fun BooksHorizontalRow(
     animatedVisibilityScope: AnimatedVisibilityScope,
     onBookClick: (LibraryItem) -> Unit,
 ) {
-    val highContrast = LocalUserPreferences.current.highContrast
+    val userPrefs = LocalUserPreferences.current
+    val highContrast = userPrefs.highContrast
+    val cardWidth = when (userPrefs.homeCardDensity) {
+        HomeCardDensity.COMPACT -> 132.dp
+        HomeCardDensity.BALANCED -> 152.dp
+        HomeCardDensity.SPACIOUS -> 176.dp
+    }
 
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        items(
+        itemsIndexed(
             items = books,
-            key = { "book_card_${it.id}" },
-        ) { item ->
+            key = { _, it -> "book_card_${it.id}" },
+        ) { idx, item ->
+            val bookInteraction = remember { MutableInteractionSource() }
             Card(
                 onClick = { onBookClick(item) },
+                interactionSource = bookInteraction,
                 shape = RoundedCornerShape(22.dp),
                 border = if (highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ),
-                modifier = Modifier.width(152.dp),
+                modifier = Modifier
+                    .width(cardWidth)
+                    .staggeredEntry(idx + 1)
+                    .elasticPressScale(bookInteraction),
             ) {
                 Column(
                     modifier = Modifier.padding(10.dp),
@@ -929,14 +1021,16 @@ private fun BooksHorizontalRow(
                             )
                         }
 
-                        GrimorioPillBadge(
-                            text = item.format.name,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f),
-                            contentColor = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(8.dp),
-                        )
+                        if (userPrefs.showHomeFormatBadges) {
+                            GrimorioPillBadge(
+                                text = item.format.name,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f),
+                                contentColor = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(8.dp),
+                            )
+                        }
 
                         if (item.readingStatus == ReadingStatus.COMPLETED) {
                             Surface(
@@ -957,7 +1051,7 @@ private fun BooksHorizontalRow(
                             }
                         }
 
-                        if (item.progressPercent > 0f && item.readingStatus != ReadingStatus.COMPLETED) {
+                        if (userPrefs.showHomeProgressBars && item.progressPercent > 0f && item.readingStatus != ReadingStatus.COMPLETED) {
                             LinearProgressIndicator(
                                 progress = { item.progressPercent },
                                 modifier = Modifier
@@ -1158,14 +1252,19 @@ private fun SeriesFolderDetailScreen(
                     else -> ""
                 }
 
+                val volInteraction = remember { MutableInteractionSource() }
                 Card(
                     onClick = { onOpenDetails(item.id) },
+                    interactionSource = volInteraction,
                     shape = GrimorioShapes.ListCard,
                     border = if (highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     ),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .staggeredEntry(index + 1)
+                        .elasticPressScale(volInteraction),
                 ) {
                     Row(
                         modifier = Modifier

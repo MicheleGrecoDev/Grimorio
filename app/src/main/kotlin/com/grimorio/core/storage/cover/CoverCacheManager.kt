@@ -189,6 +189,27 @@ class CoverCacheManager(
         }
     }
 
+    /** Computes total disk space occupied by automatic cover cache thumbnails (`auto_*` & `folder_*`). */
+    suspend fun computeAutoCacheSizeBytes(): Long = withContext(Dispatchers.IO) {
+        coversDir.listFiles()
+            ?.filter { it.isFile && (it.name.startsWith("auto_") || it.name.startsWith("folder_") || it.name.endsWith(".tmp")) }
+            ?.sumOf { it.length() }
+            ?: 0L
+    }
+
+    /** Deletes automatic cover cache thumbnails (preserving user-set `custom_*` covers) and returns deleted file count. */
+    suspend fun clearAutoCoverCache(): Int = withContext(Dispatchers.IO) {
+        var deleted = 0
+        coversDir.listFiles()?.forEach { file ->
+            if (file.isFile && (file.name.startsWith("auto_") || file.name.startsWith("folder_") || file.name.endsWith(".tmp"))) {
+                if (runCatching { file.delete() }.getOrDefault(false)) {
+                    deleted++
+                }
+            }
+        }
+        deleted
+    }
+
     private fun saveCustomCoverBitmapInternal(
         itemId: Long,
         bitmap: Bitmap,

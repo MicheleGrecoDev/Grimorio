@@ -8,14 +8,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,7 +38,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -100,12 +102,17 @@ import com.grimorio.app.ui.theme.dynamicColorSupported
 import com.grimorio.core.database.entity.ReaderSettingsOverrideEntity
 import com.grimorio.core.model.ReaderScaleType
 import com.grimorio.core.model.ReadingDirection
+import com.grimorio.core.preferences.AnimationStyle
 import com.grimorio.core.preferences.AppPalette
+import com.grimorio.core.preferences.HomeCardDensity
+import com.grimorio.core.preferences.HomeClickBehavior
 import com.grimorio.core.preferences.PaperTint
 import com.grimorio.core.preferences.TapZonePreset
 import com.grimorio.core.preferences.ThemeMode
+import com.grimorio.core.preferences.UiTextScale
 import com.grimorio.core.preferences.UserPreferences
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -113,12 +120,17 @@ private const val GLOBAL_READER_OVERRIDE_ID = "global"
 
 private enum class ActiveSettingsModal {
     THEME,
-    TEXT_SIZE,
     PALETTE,
+    ANIMATION_STYLE,
+    HOME_LAYOUT,
+    TEXT_SIZE,
     READING_DIRECTION,
     PAGE_SCALE,
+    READER_BRIGHTNESS,
     VISUAL_COMFORT,
-    ERGONOMICS,
+    VOLUME_KEYS,
+    HOME_CLICK_BEHAVIOR,
+    CACHE_AND_BACKUP,
 }
 
 @Composable
@@ -137,11 +149,13 @@ fun SettingsRoute(
             updaterRepository = container.gitHubUpdaterRepository,
             localBackupManager = container.localBackupManager,
             syncScheduler = container.syncScheduler,
+            coverCacheManager = container.coverCacheManager,
         )
     }
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val readableRootFolderPath by viewModel.readableRootFolderPath.collectAsStateWithLifecycle()
     val updaterState by viewModel.updaterState.collectAsStateWithLifecycle()
+    val coverCacheSizeBytes by viewModel.coverCacheSizeBytes.collectAsStateWithLifecycle()
 
     val globalReaderOverride by container.readerSettingsOverrideDao
         .observeOverride(GLOBAL_READER_OVERRIDE_ID)
@@ -164,9 +178,20 @@ fun SettingsRoute(
         },
     )
 
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+        onResult = viewModel::exportBackupZip,
+    )
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = viewModel::importBackupZip,
+    )
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshCoverCacheSize()
                 viewModel.retryInstallIfPermitted(
                     onLaunchIntent = { intent -> runCatching { context.startActivity(intent) } },
                     autoOnly = true,
@@ -180,6 +205,7 @@ fun SettingsRoute(
     SettingsScreen(
         prefs = prefs,
         readableRootFolderPath = readableRootFolderPath,
+        coverCacheSizeBytes = coverCacheSizeBytes,
         updaterState = updaterState,
         globalReadingDirection = globalReaderOverride?.readingDirection ?: ReadingDirection.RTL,
         globalScaleType = globalReaderOverride?.scaleType ?: ReaderScaleType.FIT_PAGE,
@@ -201,6 +227,13 @@ fun SettingsRoute(
             container.syncScheduler.beginFolderSelectionTransition()
             rootFolderPickerLauncher.launch(null)
         },
+        onClearCoverCacheClick = viewModel::clearCoverCache,
+        onExportBackupClick = {
+            exportBackupLauncher.launch("grimorio-backup-${System.currentTimeMillis() / 1000}.zip")
+        },
+        onImportBackupClick = {
+            importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+        },
         onCheckUpdatesClick = viewModel::checkForUpdates,
         onStartUpdateDownload = {
             viewModel.startDownload { intent -> runCatching { context.startActivity(intent) } }
@@ -218,14 +251,18 @@ fun SettingsRoute(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     prefs: UserPreferences,
     readableRootFolderPath: String = "Nessuna cartella selezionata",
+    coverCacheSizeBytes: Long = 0L,
     updaterState: UpdaterUiState,
     onUpdate: ((UserPreferences) -> UserPreferences) -> Unit,
     onChangeRootFolderClick: () -> Unit = {},
+    onClearCoverCacheClick: () -> Unit = {},
+    onExportBackupClick: () -> Unit = {},
+    onImportBackupClick: () -> Unit = {},
     onCheckUpdatesClick: () -> Unit,
     onStartUpdateDownload: () -> Unit,
     onCancelUpdateDownload: () -> Unit,
@@ -249,49 +286,64 @@ fun SettingsScreen(
         onSnackbarShown()
     }
 
-    val themeSubtitle = when {
-        prefs.themeMode == ThemeMode.DARK && prefs.amoledBlack -> "AMOLED"
-        prefs.themeMode == ThemeMode.DARK -> "Scuro"
-        prefs.themeMode == ThemeMode.LIGHT -> "Chiaro"
-        else -> "Sistema"
+    val themeSubtitle = buildString {
+        when (prefs.themeMode) {
+            ThemeMode.SYSTEM -> append("Sistema")
+            ThemeMode.LIGHT -> append("Chiaro")
+            ThemeMode.DARK -> append("Scuro")
+        }
+        if (prefs.amoledBlack) append(" · Nero Puro AMOLED")
     }
 
+    val paletteSubtitle = if (prefs.useDynamicColor && dynamicColorSupported) {
+        "Dinamico (Monet)"
+    } else {
+        prefs.palette.label
+    }
+
+    val homeLayoutSubtitle = buildList {
+        add("Densità ${prefs.homeCardDensity.label.lowercase(Locale.ITALY)}")
+        if (prefs.showHomeFormatBadges) add("Badge formato")
+        if (prefs.showHomeProgressBars) add("Avanzamento")
+    }.joinToString(" · ")
+
     val textSizeSubtitle = buildString {
-        append(if (prefs.accessibleFont) "Alta leggibilità (Atkinson)" else "Predefinita")
+        append(prefs.uiTextScale.label)
+        if (prefs.accessibleFont) append(" · Atkinson Hyperlegible")
         if (prefs.highContrast) append(" · Contrasto elevato")
     }
 
-    val paletteSubtitle = buildString {
-        if (prefs.useDynamicColor && dynamicColorSupported) {
-            append("Dinamico (Monet)")
-        } else {
-            append(prefs.palette.label)
-        }
-        if (prefs.dynamicCoverColors) append(" · Copertina attiva")
-    }
-
     val directionSubtitle = when (globalReadingDirection) {
-        ReadingDirection.RTL -> "Da destra a sinistra"
-        ReadingDirection.LTR -> "Da sinistra a destra"
-        ReadingDirection.VERTICAL_WEBTOON -> "Webtoon"
+        ReadingDirection.RTL -> "Destra → Sinistra (Manga)"
+        ReadingDirection.LTR -> "Sinistra → Destra (Comics/Libri)"
+        ReadingDirection.VERTICAL_WEBTOON -> "Verticale (Webtoon)"
     }
 
     val scaleSubtitle = when (globalScaleType) {
         ReaderScaleType.FIT_PAGE, ReaderScaleType.ORIGINAL -> "Adatta allo schermo"
-        ReaderScaleType.FIT_WIDTH -> "Adatta alla larghezza"
-        ReaderScaleType.FIT_HEIGHT -> "Adatta all'altezza"
+        ReaderScaleType.FIT_WIDTH -> "Adatta larghezza"
+        ReaderScaleType.FIT_HEIGHT -> "Adatta altezza"
+    }
+
+    val brightnessSubtitle = if (prefs.customReaderBrightnessEnabled) {
+        "Personalizzata ${(prefs.customReaderBrightness * 100).roundToInt()}%"
+    } else {
+        "Automatica di sistema"
     }
 
     val visualComfortSubtitle = buildList {
-        if (prefs.nightDimmerEnabled) add("Filtro notturno ${(prefs.nightDimmerLevel * 100).roundToInt()}%")
+        if (prefs.paperTint != PaperTint.OFF) add("Tinta ${prefs.paperTint.label}")
+        if (prefs.nightDimmerEnabled) add("Dimmer notturno ${(prefs.nightDimmerLevel * 100).roundToInt()}%")
         if (prefs.readerGrayscale) add("Scala di grigi")
-        if (prefs.reduceMotion) add("Animazioni ridotte")
-    }.ifEmpty { listOf("Animazioni fluide · Colori naturali") }.joinToString(" · ")
+    }.ifEmpty { listOf("Nessuno (colori originali)") }.joinToString(" · ")
 
-    val ergonomicsSubtitle = buildList {
-        if (prefs.volumeKeysNavigation) add("Tasti volume")
-        if (prefs.keepScreenOn) add("Schermo attivo")
-    }.ifEmpty { listOf("Controlli standard") }.joinToString(" · ")
+    val volumeKeysSubtitle = when {
+        !prefs.volumeKeysNavigation -> "Disattivati"
+        prefs.invertVolumeKeys -> "Attivi · Direzione invertita"
+        else -> "Attivi (Su = indietro, Giù = avanti)"
+    }
+
+    val formattedCacheSize = remember(coverCacheSizeBytes) { formatCacheBytes(coverCacheSizeBytes) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -310,7 +362,7 @@ fun SettingsScreen(
                 .padding(padding)
                 .padding(horizontal = 20.dp)
                 .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
             Text(
                 text = "Impostazioni",
@@ -320,8 +372,8 @@ fun SettingsScreen(
                 modifier = Modifier.padding(top = 6.dp),
             )
 
-            // ───────────────────── GRUPPO 1: ASPETTO ─────────────────────
-            SettingsGroupColumn(header = "ASPETTO") {
+            // ───────────────────── SEZIONE A: ASPETTO & ESTETICA ─────────────────────
+            SettingsGroupColumn(header = "ASPETTO & ESTETICA") {
                 GrimorioSettingCard(
                     icon = GrimorioIcons.Palette,
                     title = "Tema",
@@ -329,62 +381,164 @@ fun SettingsScreen(
                     onClick = { activeModal = ActiveSettingsModal.THEME },
                 )
                 GrimorioSettingCard(
-                    icon = GrimorioIcons.TextFields,
-                    title = "Dimensione del testo",
-                    subtitle = textSizeSubtitle,
-                    onClick = { activeModal = ActiveSettingsModal.TEXT_SIZE },
-                )
-                GrimorioSettingCard(
                     icon = GrimorioIcons.Tune,
-                    title = "Palette e colori",
+                    title = "Colore principale",
                     subtitle = paletteSubtitle,
                     onClick = { activeModal = ActiveSettingsModal.PALETTE },
                 )
+                GrimorioSettingCard(
+                    icon = GrimorioIcons.Image,
+                    title = "Colore dinamico da copertina",
+                    subtitle = if (prefs.dynamicCoverColors) {
+                        "Attivo nella Scheda Contenuto"
+                    } else {
+                        "Disattivato (usa sempre la palette scelta)"
+                    },
+                    onClick = { onUpdate { it.copy(dynamicCoverColors = !prefs.dynamicCoverColors) } },
+                    trailingContent = {
+                        Switch(
+                            checked = prefs.dynamicCoverColors,
+                            onCheckedChange = { v -> onUpdate { it.copy(dynamicCoverColors = v) } },
+                        )
+                    },
+                )
+                GrimorioSettingCard(
+                    icon = GrimorioIcons.AutoAwesome,
+                    title = "Stile animazioni",
+                    subtitle = prefs.animationStyle.label,
+                    onClick = { activeModal = ActiveSettingsModal.ANIMATION_STYLE },
+                )
+                GrimorioSettingCard(
+                    icon = GrimorioIcons.GridView,
+                    title = "Layout libreria Home",
+                    subtitle = homeLayoutSubtitle,
+                    onClick = { activeModal = ActiveSettingsModal.HOME_LAYOUT },
+                )
+                GrimorioSettingCard(
+                    icon = GrimorioIcons.TextFields,
+                    title = "Dimensione del testo e font",
+                    subtitle = textSizeSubtitle,
+                    onClick = { activeModal = ActiveSettingsModal.TEXT_SIZE },
+                )
             }
 
-            // ───────────────────── GRUPPO 2: LETTURA ─────────────────────
-            SettingsGroupColumn(header = "LETTURA") {
+            // ───────────────────── SEZIONE B: LETTURA & QUALITY OF LIFE ─────────────────────
+            SettingsGroupColumn(header = "LETTURA & QUALITY OF LIFE") {
                 GrimorioSettingCard(
                     icon = GrimorioIcons.SwapHoriz,
-                    title = "Direzione delle tavole",
+                    title = "Direzione tavole predefinita",
                     subtitle = directionSubtitle,
                     onClick = { activeModal = ActiveSettingsModal.READING_DIRECTION },
                 )
                 GrimorioSettingCard(
                     icon = GrimorioIcons.FitScreen,
-                    title = "Adattamento pagina",
+                    title = "Adattamento pagina predefinito",
                     subtitle = scaleSubtitle,
                     onClick = { activeModal = ActiveSettingsModal.PAGE_SCALE },
                 )
-            }
-
-            // ───────────────────── GRUPPO 3: LIBRERIA ─────────────────────
-            SettingsGroupColumn(header = "LIBRERIA") {
                 GrimorioSettingCard(
-                    icon = GrimorioIcons.FolderOpen,
-                    title = "Cartella libreria",
-                    subtitle = readableRootFolderPath,
-                    onClick = onChangeRootFolderClick,
+                    icon = GrimorioIcons.Fullscreen,
+                    title = "Avvio automatico a schermo intero",
+                    subtitle = "Entra subito in modalità immersiva all'apertura di un volume",
+                    onClick = { onUpdate { it.copy(autoFullScreenReader = !prefs.autoFullScreenReader) } },
+                    trailingContent = {
+                        Switch(
+                            checked = prefs.autoFullScreenReader,
+                            onCheckedChange = { v -> onUpdate { it.copy(autoFullScreenReader = v) } },
+                        )
+                    },
                 )
-            }
-
-            // ───────────────────── GRUPPO 4: ACCESSIBILITÀ ─────────────────────
-            SettingsGroupColumn(header = "ACCESSIBILITÀ") {
+                GrimorioSettingCard(
+                    icon = GrimorioIcons.Brightness,
+                    title = "Luminosità dedicata nel lettore",
+                    subtitle = brightnessSubtitle,
+                    onClick = { activeModal = ActiveSettingsModal.READER_BRIGHTNESS },
+                )
                 GrimorioSettingCard(
                     icon = GrimorioIcons.Visibility,
-                    title = "Comfort visivo",
+                    title = "Filtro comfort visivo",
                     subtitle = visualComfortSubtitle,
                     onClick = { activeModal = ActiveSettingsModal.VISUAL_COMFORT },
                 )
                 GrimorioSettingCard(
                     icon = GrimorioIcons.AutoStories,
-                    title = "Ergonomia e tasti",
-                    subtitle = ergonomicsSubtitle,
-                    onClick = { activeModal = ActiveSettingsModal.ERGONOMICS },
+                    title = "Mantieni schermo acceso",
+                    subtitle = "Evita lo spegnimento del display durante la lettura",
+                    onClick = { onUpdate { it.copy(keepScreenOn = !prefs.keepScreenOn) } },
+                    trailingContent = {
+                        Switch(
+                            checked = prefs.keepScreenOn,
+                            onCheckedChange = { v -> onUpdate { it.copy(keepScreenOn = v) } },
+                        )
+                    },
+                )
+                GrimorioSettingCard(
+                    icon = GrimorioIcons.Sort,
+                    title = "Navigazione con tasti volume",
+                    subtitle = volumeKeysSubtitle,
+                    onClick = { activeModal = ActiveSettingsModal.VOLUME_KEYS },
+                )
+                GrimorioSettingCard(
+                    icon = GrimorioIcons.Vibration,
+                    title = "Feedback aptico",
+                    subtitle = "Vibrazione leggera al cambio pagina e allo schermo intero",
+                    onClick = { onUpdate { it.copy(readerHapticFeedback = !prefs.readerHapticFeedback) } },
+                    trailingContent = {
+                        Switch(
+                            checked = prefs.readerHapticFeedback,
+                            onCheckedChange = { v -> onUpdate { it.copy(readerHapticFeedback = v) } },
+                        )
+                    },
+                )
+                GrimorioSettingCard(
+                    icon = GrimorioIcons.Lock,
+                    title = "Conferma uscita dal lettore",
+                    subtitle = "Chiede conferma prima di chiudere il volume col gesto Indietro",
+                    onClick = { onUpdate { it.copy(confirmExitReader = !prefs.confirmExitReader) } },
+                    trailingContent = {
+                        Switch(
+                            checked = prefs.confirmExitReader,
+                            onCheckedChange = { v -> onUpdate { it.copy(confirmExitReader = v) } },
+                        )
+                    },
                 )
             }
 
-            // ───────────────────── CARD INFORMAZIONI IN FONDO (#EAE0F8) ─────────────────────
+            // ───────────────────── SEZIONE C: LIBRERIA & UTILIZZO ─────────────────────
+            SettingsGroupColumn(header = "LIBRERIA & UTILIZZO") {
+                GrimorioSettingCard(
+                    icon = GrimorioIcons.FolderOpen,
+                    title = "Cartella libreria (SAF)",
+                    subtitle = readableRootFolderPath,
+                    onClick = onChangeRootFolderClick,
+                )
+                GrimorioSettingCard(
+                    icon = GrimorioIcons.PlayArrow,
+                    title = "Comportamento al clic in Home",
+                    subtitle = prefs.homeClickBehavior.label,
+                    onClick = { activeModal = ActiveSettingsModal.HOME_CLICK_BEHAVIOR },
+                )
+                GrimorioSettingCard(
+                    icon = GrimorioIcons.Refresh,
+                    title = "Scansione automatica all'avvio",
+                    subtitle = "Sincronizza automaticamente nuovi file appena apri Grimorio",
+                    onClick = { onUpdate { it.copy(autoScanOnStartup = !prefs.autoScanOnStartup) } },
+                    trailingContent = {
+                        Switch(
+                            checked = prefs.autoScanOnStartup,
+                            onCheckedChange = { v -> onUpdate { it.copy(autoScanOnStartup = v) } },
+                        )
+                    },
+                )
+                GrimorioSettingCard(
+                    icon = GrimorioIcons.DeleteOutline,
+                    title = "Gestione cache e backup",
+                    subtitle = "Cache copertine: $formattedCacheSize · Backup locale .zip",
+                    onClick = { activeModal = ActiveSettingsModal.CACHE_AND_BACKUP },
+                )
+            }
+
+            // ───────────────────── SEZIONE D: INFORMAZIONI ─────────────────────
             Card(
                 shape = GrimorioShapes.HeroCard,
                 border = if (highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
@@ -493,51 +647,139 @@ fun SettingsScreen(
                 title = "Tema",
                 onDismiss = { activeModal = null },
             ) {
-                val isAmoledSelected = prefs.themeMode == ThemeMode.DARK && prefs.amoledBlack
                 val items = listOf(
-                    Triple("Sistema", "Segue automaticamente il tema di Android", prefs.themeMode == ThemeMode.SYSTEM),
-                    Triple("Chiaro", "Sfondo lavanda chiarissimo (#FAF8FF)", prefs.themeMode == ThemeMode.LIGHT),
-                    Triple("Scuro", "Tema scuro riposante per la sera", prefs.themeMode == ThemeMode.DARK && !prefs.amoledBlack),
-                    Triple("AMOLED", "Nero puro (#000000) per schermi OLED", isAmoledSelected),
+                    Triple(ThemeMode.SYSTEM, "Sistema", "Segue automaticamente il tema di Android"),
+                    Triple(ThemeMode.LIGHT, "Chiaro", "Sfondo lavanda chiarissimo (#FAF8FF)"),
+                    Triple(ThemeMode.DARK, "Scuro", "Tema scuro riposante per la sera"),
                 )
 
-                items.forEachIndexed { idx, (label, desc, selected) ->
+                items.forEach { (mode, label, desc) ->
                     SettingsOptionRow(
                         title = label,
                         subtitle = desc,
-                        selected = selected,
+                        selected = prefs.themeMode == mode,
+                        onClick = { onUpdate { it.copy(themeMode = mode) } },
+                    )
+                }
+
+                HorizontalDivider()
+                SwitchRow(
+                    title = "Nero Puro AMOLED",
+                    subtitle = "Usa #000000 quando il tema scuro è attivo per risparmiare batteria su OLED",
+                    checked = prefs.amoledBlack,
+                    onCheckedChange = { v -> onUpdate { it.copy(amoledBlack = v) } },
+                )
+            }
+        }
+
+        ActiveSettingsModal.PALETTE -> {
+            SettingsSheetContainer(
+                title = "Colore principale e palette",
+                onDismiss = { activeModal = null },
+            ) {
+                ThemePreviewCard(prefs)
+                PaletteCarousel(prefs, onUpdate)
+            }
+        }
+
+        ActiveSettingsModal.ANIMATION_STYLE -> {
+            SettingsSheetContainer(
+                title = "Stile animazioni",
+                onDismiss = { activeModal = null },
+            ) {
+                AnimationStyle.entries.forEach { style ->
+                    SettingsOptionRow(
+                        title = style.label,
+                        subtitle = style.subtitle,
+                        selected = prefs.animationStyle == style,
                         onClick = {
-                            when (idx) {
-                                0 -> onUpdate { it.copy(themeMode = ThemeMode.SYSTEM, amoledBlack = false) }
-                                1 -> onUpdate { it.copy(themeMode = ThemeMode.LIGHT, amoledBlack = false) }
-                                2 -> onUpdate { it.copy(themeMode = ThemeMode.DARK, amoledBlack = false) }
-                                3 -> onUpdate { it.copy(themeMode = ThemeMode.DARK, amoledBlack = true) }
+                            onUpdate {
+                                it.copy(
+                                    animationStyle = style,
+                                    reduceMotion = style == AnimationStyle.REDUCED,
+                                )
                             }
-                            activeModal = null
                         },
                     )
                 }
+                HorizontalDivider()
+                SwitchRow(
+                    title = "Effetto profondità sfoglio pagina",
+                    subtitle = "Leggera curva di parallasse e dissolvenza morbida nel lettore",
+                    checked = prefs.readerPageTurnDepth && !prefs.isMotionReduced,
+                    enabled = !prefs.isMotionReduced,
+                    onCheckedChange = { v -> onUpdate { it.copy(readerPageTurnDepth = v) } },
+                )
+            }
+        }
+
+        ActiveSettingsModal.HOME_LAYOUT -> {
+            SettingsSheetContainer(
+                title = "Layout libreria Home",
+                onDismiss = { activeModal = null },
+            ) {
+                Text(
+                    text = "Densità card",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    HomeCardDensity.entries.forEach { density ->
+                        SettingsPillChip(
+                            label = density.label,
+                            selected = prefs.homeCardDensity == density,
+                            onClick = { onUpdate { it.copy(homeCardDensity = density) } },
+                        )
+                    }
+                }
+                HorizontalDivider()
+                SwitchRow(
+                    title = "Mostra badge formato",
+                    subtitle = "Visualizza l'etichetta CBZ, CBR, PDF o EPUB sulle copertine in Home",
+                    checked = prefs.showHomeFormatBadges,
+                    onCheckedChange = { v -> onUpdate { it.copy(showHomeFormatBadges = v) } },
+                )
+                SwitchRow(
+                    title = "Mostra barre di avanzamento",
+                    subtitle = "Visualizza la linea di progresso sotto le copertine iniziate",
+                    checked = prefs.showHomeProgressBars,
+                    onCheckedChange = { v -> onUpdate { it.copy(showHomeProgressBars = v) } },
+                )
             }
         }
 
         ActiveSettingsModal.TEXT_SIZE -> {
             SettingsSheetContainer(
-                title = "Dimensione e leggibilità testo",
+                title = "Dimensione del testo e font",
                 onDismiss = { activeModal = null },
             ) {
-                SettingsOptionRow(
-                    title = "Predefinita",
-                    subtitle = "Tipografia standard Material 3 Expressive",
-                    selected = !prefs.accessibleFont,
-                    onClick = { onUpdate { it.copy(accessibleFont = false) } },
+                Text(
+                    text = "Dimensione testo interfaccia",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
                 )
-                SettingsOptionRow(
-                    title = "Alta leggibilità (Atkinson Hyperlegible)",
-                    subtitle = "Spaziatura maggiorata progettata dal Braille Institute",
-                    selected = prefs.accessibleFont,
-                    onClick = { onUpdate { it.copy(accessibleFont = true) } },
-                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    UiTextScale.entries.forEach { scale ->
+                        SettingsPillChip(
+                            label = scale.label,
+                            selected = prefs.uiTextScale == scale,
+                            onClick = { onUpdate { it.copy(uiTextScale = scale) } },
+                        )
+                    }
+                }
                 HorizontalDivider()
+                SwitchRow(
+                    title = "Font Alta Leggibilità (Atkinson Hyperlegible)",
+                    subtitle = "Carattere progettato dal Braille Institute con spaziatura maggiorata",
+                    checked = prefs.accessibleFont,
+                    onCheckedChange = { v -> onUpdate { it.copy(accessibleFont = v) } },
+                )
                 SwitchRow(
                     title = "Contrasto elevato",
                     subtitle = "Testi più netti e bordi definiti su tutte le card",
@@ -547,31 +789,15 @@ fun SettingsScreen(
             }
         }
 
-        ActiveSettingsModal.PALETTE -> {
-            SettingsSheetContainer(
-                title = "Palette e colori",
-                onDismiss = { activeModal = null },
-            ) {
-                ThemePreviewCard(prefs)
-                PaletteCarousel(prefs, onUpdate)
-                SwitchRow(
-                    title = "Colore dinamico da copertina",
-                    subtitle = "Adatta gli accenti della scheda contenuto ai colori della copertina",
-                    checked = prefs.dynamicCoverColors,
-                    onCheckedChange = { checked -> onUpdate { it.copy(dynamicCoverColors = checked) } },
-                )
-            }
-        }
-
         ActiveSettingsModal.READING_DIRECTION -> {
             SettingsSheetContainer(
-                title = "Direzione delle tavole",
+                title = "Direzione tavole predefinita",
                 onDismiss = { activeModal = null },
             ) {
                 val dirs = listOf(
-                    Triple(ReadingDirection.RTL, "Da destra a sinistra", "Ideale per Manga giapponesi"),
-                    Triple(ReadingDirection.LTR, "Da sinistra a destra", "Ideale per Comics occidentali, PDF ed EPUB"),
-                    Triple(ReadingDirection.VERTICAL_WEBTOON, "Webtoon", "Scorrimento verticale continuo senza interruzioni"),
+                    Triple(ReadingDirection.RTL, "Destra → Sinistra (Manga)", "Sfoglio tradizionale giapponese"),
+                    Triple(ReadingDirection.LTR, "Sinistra → Destra (Comics/Libri)", "Ideale per fumetti occidentali, PDF ed EPUB"),
+                    Triple(ReadingDirection.VERTICAL_WEBTOON, "Verticale (Webtoon)", "Scorrimento verticale continuo"),
                 )
                 dirs.forEach { (dir, label, desc) ->
                     SettingsOptionRow(
@@ -583,7 +809,7 @@ fun SettingsScreen(
                 }
 
                 HorizontalDivider()
-                GrimorioOverlineLabel(text = "STRUMENTI LETTURA NEXT-GEN")
+                GrimorioOverlineLabel(text = "STRUMENTI LETTURA AVANZATI")
 
                 SwitchRow(
                     title = "Smart Panel View",
@@ -598,32 +824,16 @@ fun SettingsScreen(
                     onCheckedChange = { v -> onUpdate { it.copy(smartDarkManga = v) } },
                 )
 
-                Text("Tinta carta", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PaperTint.entries.forEach { preset ->
-                        FilterChip(
-                            selected = prefs.paperTint == preset,
-                            onClick = { onUpdate { it.copy(paperTint = preset) } },
-                            shape = CircleShape,
-                            label = { Text(preset.label) },
-                        )
-                    }
-                }
-
                 Text("Aree di tocco (Tap Zones)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     TapZonePreset.entries.forEach { preset ->
-                        FilterChip(
+                        SettingsPillChip(
+                            label = preset.label,
                             selected = prefs.tapZonePreset == preset,
                             onClick = { onUpdate { it.copy(tapZonePreset = preset) } },
-                            shape = CircleShape,
-                            label = { Text(preset.label) },
                         )
                     }
                 }
@@ -632,13 +842,13 @@ fun SettingsScreen(
 
         ActiveSettingsModal.PAGE_SCALE -> {
             SettingsSheetContainer(
-                title = "Adattamento pagina",
+                title = "Adattamento pagina predefinito",
                 onDismiss = { activeModal = null },
             ) {
                 val scales = listOf(
                     Triple(ReaderScaleType.FIT_PAGE, "Adatta allo schermo", "Mostra l'intera pagina senza tagli"),
-                    Triple(ReaderScaleType.FIT_WIDTH, "Adatta alla larghezza", "Riempie tutta la larghezza disponibile"),
-                    Triple(ReaderScaleType.FIT_HEIGHT, "Adatta all'altezza", "Riempie l'altezza dello schermo"),
+                    Triple(ReaderScaleType.FIT_WIDTH, "Adatta larghezza", "Riempie tutta la larghezza disponibile"),
+                    Triple(ReaderScaleType.FIT_HEIGHT, "Adatta altezza", "Riempie l'altezza dello schermo"),
                 )
                 scales.forEach { (st, label, desc) ->
                     SettingsOptionRow(
@@ -659,20 +869,125 @@ fun SettingsScreen(
             }
         }
 
-        ActiveSettingsModal.VISUAL_COMFORT -> {
+        ActiveSettingsModal.READER_BRIGHTNESS -> {
             SettingsSheetContainer(
-                title = "Comfort visivo e movimento",
+                title = "Luminosità dedicata nel lettore",
                 onDismiss = { activeModal = null },
             ) {
                 SwitchRow(
-                    title = "Riduci animazioni",
-                    subtitle = "Disattiva molle e transizioni per passaggi istantanei",
-                    checked = prefs.reduceMotion,
-                    onCheckedChange = { checked -> onUpdate { it.copy(reduceMotion = checked) } },
+                    title = "Usa luminosità personalizzata in lettura",
+                    subtitle = "Applica questo livello solo nel lettore e ripristina quello di sistema all'uscita",
+                    checked = prefs.customReaderBrightnessEnabled,
+                    onCheckedChange = { v -> onUpdate { it.copy(customReaderBrightnessEnabled = v) } },
                 )
+                AnimatedVisibility(visible = prefs.customReaderBrightnessEnabled) {
+                    val percent = (prefs.customReaderBrightness * 100).roundToInt()
+                    val brightnessSlider = remember {
+                        SliderState(
+                            value = prefs.customReaderBrightness.coerceIn(0.05f, 1f),
+                            trackRange = 0.05f..1f,
+                        )
+                    }
+                    LaunchedEffect(prefs.customReaderBrightness) {
+                        val clamped = prefs.customReaderBrightness.coerceIn(0.05f, 1f)
+                        if (abs(brightnessSlider.value - clamped) > 0.01f) {
+                            brightnessSlider.value = clamped
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = GrimorioIcons.Brightness,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Slider(
+                            state = brightnessSlider,
+                            onValueChange = { level ->
+                                brightnessSlider.value = level
+                                onUpdate { it.copy(customReaderBrightness = level) }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics {
+                                    contentDescription = "Luminosità del lettore"
+                                    stateDescription = "$percent per cento"
+                                },
+                        )
+                        Text("$percent%", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        ActiveSettingsModal.VISUAL_COMFORT -> {
+            SettingsSheetContainer(
+                title = "Filtro comfort visivo",
+                onDismiss = { activeModal = null },
+            ) {
+                Text(
+                    text = "Modalità filtro rapido",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                val noneActive = prefs.paperTint == PaperTint.OFF && !prefs.nightDimmerEnabled
+                val warmPaperActive = prefs.paperTint != PaperTint.OFF
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SettingsPillChip(
+                        label = "Nessuno",
+                        selected = noneActive,
+                        onClick = {
+                            onUpdate { it.copy(paperTint = PaperTint.OFF, nightDimmerEnabled = false) }
+                        },
+                    )
+                    SettingsPillChip(
+                        label = "Tinta Carta Calda",
+                        selected = warmPaperActive,
+                        onClick = {
+                            onUpdate {
+                                it.copy(
+                                    paperTint = if (it.paperTint == PaperTint.OFF) PaperTint.AVORIO else it.paperTint,
+                                )
+                            }
+                        },
+                    )
+                    SettingsPillChip(
+                        label = "Dimmer Notturno",
+                        selected = prefs.nightDimmerEnabled,
+                        onClick = {
+                            onUpdate { it.copy(nightDimmerEnabled = !it.nightDimmerEnabled) }
+                        },
+                    )
+                }
+
+                Text(
+                    text = "Tonalità carta",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PaperTint.entries.forEach { preset ->
+                        SettingsPillChip(
+                            label = preset.label,
+                            selected = prefs.paperTint == preset,
+                            onClick = { onUpdate { it.copy(paperTint = preset) } },
+                        )
+                    }
+                }
+
+                HorizontalDivider()
                 SwitchRow(
-                    title = "Filtro lettura notturna",
-                    subtitle = "Oscura il lettore sotto la luminosità minima dello schermo",
+                    title = "Dimmer notturno per leggere al buio",
+                    subtitle = "Oscura il lettore sotto la luminosità minima hardware dello schermo",
                     checked = prefs.nightDimmerEnabled,
                     onCheckedChange = { checked -> onUpdate { it.copy(nightDimmerEnabled = checked) } },
                 )
@@ -716,30 +1031,125 @@ fun SettingsScreen(
             }
         }
 
-        ActiveSettingsModal.ERGONOMICS -> {
+        ActiveSettingsModal.VOLUME_KEYS -> {
             SettingsSheetContainer(
-                title = "Ergonomia e tasti fisici",
+                title = "Navigazione con tasti volume",
                 onDismiss = { activeModal = null },
             ) {
                 SwitchRow(
-                    title = "Tasti volume per sfogliare",
-                    subtitle = "Volume giù = pagina successiva, Volume su = pagina precedente",
+                    title = "Usa tasti volume per girare pagina",
+                    subtitle = "Volume Giù = pagina successiva, Volume Su = pagina precedente",
                     checked = prefs.volumeKeysNavigation,
                     onCheckedChange = { checked -> onUpdate { it.copy(volumeKeysNavigation = checked) } },
                 )
                 SwitchRow(
-                    title = "Inverti direzione tasti volume",
-                    subtitle = "Scambia Volume su e Volume giù",
+                    title = "Inverti tasti volume",
+                    subtitle = "Scambia Volume Su e Volume Giù",
                     checked = prefs.invertVolumeKeys,
                     enabled = prefs.volumeKeysNavigation,
                     onCheckedChange = { checked -> onUpdate { it.copy(invertVolumeKeys = checked) } },
                 )
-                SwitchRow(
-                    title = "Schermo sempre acceso in lettura",
-                    subtitle = "Impedisce lo spegnimento automatico mentre leggi",
-                    checked = prefs.keepScreenOn,
-                    onCheckedChange = { checked -> onUpdate { it.copy(keepScreenOn = checked) } },
+            }
+        }
+
+        ActiveSettingsModal.HOME_CLICK_BEHAVIOR -> {
+            SettingsSheetContainer(
+                title = "Comportamento al clic in Home",
+                onDismiss = { activeModal = null },
+            ) {
+                HomeClickBehavior.entries.forEach { behavior ->
+                    SettingsOptionRow(
+                        title = behavior.label,
+                        subtitle = behavior.subtitle,
+                        selected = prefs.homeClickBehavior == behavior,
+                        onClick = {
+                            onUpdate { it.copy(homeClickBehavior = behavior) }
+                            activeModal = null
+                        },
+                    )
+                }
+            }
+        }
+
+        ActiveSettingsModal.CACHE_AND_BACKUP -> {
+            SettingsSheetContainer(
+                title = "Gestione cache e backup",
+                onDismiss = { activeModal = null },
+            ) {
+                Surface(
+                    shape = GrimorioShapes.ListCard,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Cache miniature copertine",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = formattedCacheSize,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Text(
+                            text = "Elimina le miniature WebP generate automaticamente. Le copertine personalizzate e i file originali nella tua cartella non vengono mai toccati.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(
+                            onClick = onClearCoverCacheClick,
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = GrimorioIcons.DeleteOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Svuota cache copertine", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+                Text(
+                    text = "Backup locale progressi e metadati (.zip)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = onExportBackupClick,
+                        enabled = !updaterState.isBackupBusy,
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Esporta .zip", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                    FilledTonalButton(
+                        onClick = onImportBackupClick,
+                        enabled = !updaterState.isBackupBusy,
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Ripristina .zip", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                }
             }
         }
 
@@ -759,7 +1169,49 @@ fun SettingsScreen(
     }
 }
 
+private fun formatCacheBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 KB"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.ITALY, "%.0f KB", kb.coerceAtLeast(1.0))
+    val mb = kb / 1024.0
+    return String.format(Locale.ITALY, "%.1f MB", mb)
+}
+
 // ───────────────────────────── Componenti Sezione & Sheet ─────────────────────────────
+
+@Composable
+private fun SettingsPillChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val highContrast = LocalUserPreferences.current.highContrast
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        border = when {
+            highContrast -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            !selected -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            else -> null
+        },
+        modifier = Modifier.defaultMinSize(minHeight = 40.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
 
 @Composable
 private fun SettingsOptionRow(
@@ -831,7 +1283,7 @@ private fun SettingsSheetContainer(
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
                 text = title,
@@ -888,7 +1340,7 @@ private fun PaletteCarousel(
         }
         Text(
             text = if (dynamicColorSupported) {
-                "Scegli \"Grimorio Indaco\" per la palette lavanda/viola originale oppure \"Dinamico (Monet)\" per i colori del dispositivo."
+                "Scegli \"Grimorio Viola\" per la palette lavanda/viola originale oppure \"Dinamico (Monet)\" per i colori del dispositivo."
             } else {
                 "Il colore dinamico Monet richiede Android 12 o successivo."
             },
@@ -1054,7 +1506,11 @@ private fun SwitchRow(
                     )
                 }
             }
-            Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                enabled = enabled,
+            )
         }
     }
 }
