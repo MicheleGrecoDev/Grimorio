@@ -1,6 +1,7 @@
 package com.grimorio.feature.onboarding
 
 import com.grimorio.app.ui.icons.GrimorioIcons
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
@@ -46,6 +47,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -61,6 +63,7 @@ fun OnboardingRoute(
     onOnboardingCompleted: () -> Unit,
 ) {
     val container = LocalAppContainer.current
+    val context = LocalContext.current
     val viewModel: OnboardingViewModel = viewModel {
         OnboardingViewModel(
             preferencesRepository = container.preferencesRepository,
@@ -72,7 +75,19 @@ fun OnboardingRoute(
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
-        onResult = viewModel::onFolderSelected,
+        onResult = { uri ->
+            if (uri == null) {
+                container.syncScheduler.cancelFolderSelectionTransition()
+            } else {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+                viewModel.onFolderSelected(uri)
+            }
+        },
     )
 
     val backupPickerLauncher = rememberLauncherForActivityResult(
@@ -90,7 +105,10 @@ fun OnboardingRoute(
 
     OnboardingScreen(
         uiState = uiState,
-        onPickFolderClick = { folderPickerLauncher.launch(null) },
+        onPickFolderClick = {
+            container.syncScheduler.beginFolderSelectionTransition()
+            folderPickerLauncher.launch(null)
+        },
         onRestoreBackupClick = {
             backupPickerLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
         },

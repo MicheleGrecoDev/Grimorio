@@ -1,5 +1,6 @@
 package com.grimorio.feature.library
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -153,7 +154,19 @@ fun LibraryRoute(
 
     val rootFolderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
-        onResult = updaterViewModel::onRootLibraryFolderChanged,
+        onResult = { uri ->
+            if (uri == null) {
+                container.syncScheduler.cancelFolderSelectionTransition()
+            } else {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+                updaterViewModel.onRootLibraryFolderChanged(uri)
+            }
+        },
     )
 
     // Rilevamento automatico all'arrivo in Home e ripresa installazione APK se autorizzato
@@ -184,7 +197,10 @@ fun LibraryRoute(
         onOpenDetails = onOpenDetails,
         onOpenFolder = viewModel::openFolder,
         onCloseFolder = viewModel::closeSelectedFolder,
-        onPickLibraryFolder = { rootFolderPickerLauncher.launch(null) },
+        onPickLibraryFolder = {
+            container.syncScheduler.beginFolderSelectionTransition()
+            rootFolderPickerLauncher.launch(null)
+        },
         onCheckUpdatesClick = updaterViewModel::checkForUpdates,
         onUpdaterSnackbarShown = updaterViewModel::consumeSnackbar,
         onOpenSettings = onOpenSettings,
@@ -364,6 +380,7 @@ private fun HomeMainContent(
                 item(key = "sync_error_banner") {
                     PermissionErrorBannerCard(
                         errorMessage = uiState.syncStatus.lastError,
+                        needsFolderPermission = uiState.syncStatus.needsFolderPermission,
                         onPickFolder = onPickLibraryFolder,
                     )
                 }
@@ -375,6 +392,7 @@ private fun HomeMainContent(
                         isScanning = uiState.syncStatus.isScanning,
                         folderPathLabel = readableRootFolderPath,
                         errorMessage = uiState.syncStatus.lastError,
+                        needsFolderPermission = uiState.syncStatus.needsFolderPermission,
                         onPickFolder = onPickLibraryFolder,
                     )
                 }
@@ -1262,6 +1280,7 @@ internal fun BookCoverThumbnail(
 @Composable
 private fun PermissionErrorBannerCard(
     errorMessage: String,
+    needsFolderPermission: Boolean = true,
     onPickFolder: () -> Unit,
 ) {
     Card(
@@ -1288,7 +1307,11 @@ private fun PermissionErrorBannerCard(
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
-                    text = "Permesso cartella libreria richiesto",
+                    text = if (needsFolderPermission) {
+                        "Permesso cartella libreria richiesto"
+                    } else {
+                        "Errore durante la scansione"
+                    },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onErrorContainer,
@@ -1310,7 +1333,10 @@ private fun PermissionErrorBannerCard(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Riseleziona cartella", fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (needsFolderPermission) "Riseleziona cartella" else "Cambia cartella libreria",
+                    fontWeight = FontWeight.Bold,
+                )
             }
         }
     }
@@ -1321,6 +1347,7 @@ private fun EmptyLibraryPlaceholder(
     isScanning: Boolean,
     folderPathLabel: String = "",
     errorMessage: String? = null,
+    needsFolderPermission: Boolean = false,
     onPickFolder: () -> Unit = {},
 ) {
     Card(
@@ -1357,7 +1384,8 @@ private fun EmptyLibraryPlaceholder(
             Text(
                 text = when {
                     isScanning -> "Rilevamento contenuti in corso…"
-                    errorMessage != null -> "Accesso alla cartella revocato"
+                    errorMessage != null && needsFolderPermission -> "Accesso alla cartella revocato"
+                    errorMessage != null -> "Errore durante la scansione"
                     else -> "Nessun volume rilevato"
                 },
                 style = MaterialTheme.typography.titleMedium,

@@ -121,6 +121,47 @@ class EpubAndMetadataTest {
     }
 
     @Test
+    fun `SmartFilenameParser parses square and curly tags without Android ICU regex syntax errors`() {
+        val filenameParser = SmartFilenameParser()
+        val manga = filenameParser.parse(
+            fileName = "[Team] {Scan} Berserk - Vol. 01 (Digital).cbz",
+            folderPath = "Manga/Berserk",
+            format = BookFormat.CBZ,
+        )
+        assertEquals("Berserk - Vol. 01", manga.title)
+        assertEquals("Berserk", manga.seriesName)
+        assertEquals(1f, manga.volumeNumber)
+        assertEquals(BookCategory.MANGA, manga.suggestedCategory)
+
+        val pdfBook = filenameParser.parse(
+            fileName = "Manuale_Architettura.pdf",
+            folderPath = "",
+            format = BookFormat.PDF,
+        )
+        assertEquals("Manuale Architettura", pdfBook.title)
+        assertEquals(BookCategory.BOOK, pdfBook.suggestedCategory)
+
+        // Verify all Regex fields in SmartFilenameParser Companion satisfy Android ART's strict ICU rules
+        // (no unescaped '}' outside valid '{n,m}' quantifiers)
+        val unescapedClosingBrace = Regex("""(?<!\\)\}(?<![{]\d{1,3}(?:,\d{0,3})?\})""")
+        for (field in SmartFilenameParser::class.java.declaredFields) {
+            field.isAccessible = true
+            val value = field.get(null)
+            val regexes: List<Regex> = when (value) {
+                is Regex -> listOf(value)
+                is List<*> -> value.filterIsInstance<Regex>()
+                else -> emptyList()
+            }
+            for (r in regexes) {
+                org.junit.Assert.assertFalse(
+                    "Android ICU-incompatible unescaped '}' found in pattern: ${r.pattern}",
+                    unescapedClosingBrace.containsMatchIn(r.pattern),
+                )
+            }
+        }
+    }
+
+    @Test
     fun `LibraryPreferencesRepository normalizes SAF tree URI percent-encoding case`() {
         assertEquals(
             com.grimorio.core.storage.preferences.LibraryPreferencesRepository.normalizeTreeUriKey(

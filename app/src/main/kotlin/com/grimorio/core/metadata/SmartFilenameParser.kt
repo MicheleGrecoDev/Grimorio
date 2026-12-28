@@ -92,7 +92,9 @@ class SmartFilenameParser() {
     }
 
     companion object {
-        private val SQUARE_OR_CURLY_TAG_REGEX = Regex("""\[[^\]]*]|\{[^}]*}""")
+        // NOTE: Both '\]' and '\}' MUST be escaped for Android ART's ICU Regex engine
+        // (unescaped '}' throws PatternSyntaxException -> ExceptionInInitializerError / NoClassDefFoundError on Android!)
+        private val SQUARE_OR_CURLY_TAG_REGEX = Regex("""\[[^\]]*\]|\{[^\}]*\}""")
         private val NOISE_PAREN_TAG_REGEX = Regex(
             """\((?:digital|c2c|f|webrip|scan|hq|hd|raw|ita|eng|jpn|\d{3,4}p|\d{3,4}x\d{3,4}|of\s+\d+|[^)]*empire[^)]*|[^)]*scan[^)]*)\)""",
             RegexOption.IGNORE_CASE,

@@ -1,5 +1,6 @@
 package com.grimorio.feature.settings
 
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -148,7 +149,19 @@ fun SettingsRoute(
 
     val rootFolderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
-        onResult = viewModel::onRootLibraryFolderChanged,
+        onResult = { uri ->
+            if (uri == null) {
+                container.syncScheduler.cancelFolderSelectionTransition()
+            } else {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+                viewModel.onRootLibraryFolderChanged(uri)
+            }
+        },
     )
 
     DisposableEffect(lifecycleOwner) {
@@ -184,7 +197,10 @@ fun SettingsRoute(
             }
         },
         onUpdate = viewModel::update,
-        onChangeRootFolderClick = { rootFolderPickerLauncher.launch(null) },
+        onChangeRootFolderClick = {
+            container.syncScheduler.beginFolderSelectionTransition()
+            rootFolderPickerLauncher.launch(null)
+        },
         onCheckUpdatesClick = viewModel::checkForUpdates,
         onStartUpdateDownload = {
             viewModel.startDownload { intent -> runCatching { context.startActivity(intent) } }

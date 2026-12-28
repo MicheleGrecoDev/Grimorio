@@ -47,30 +47,40 @@ class LibraryPreferencesRepository(
     suspend fun getLibraryTreeUri(): String? = getRootFolderUri()
 
     /**
-     * Takes persistable READ + WRITE permission on the chosen SAF root directory immediately
-     * after `ActivityResultContracts.OpenDocumentTree()` selection, releases stale permissions
-     * from any DIFFERENT old root directory, and saves the unique `rootFolderUri` in
-     * [UserPreferencesRepository].
+     * Synchronously acquires persistable READ-ONLY permission on [treeUri].
+     * Grimorio is 100% non-destructive, so `FLAG_GRANT_WRITE_URI_PERMISSION` is never requested
+     * (preventing SecurityException / grant invalidation on restricted OEM providers).
+     */
+    fun takeReadPersistablePermission(treeUri: Uri) {
+        try {
+            context.contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        } catch (se: SecurityException) {
+            val alreadyPersisted = hasValidReadPermission(treeUri)
+            Log.w(TAG, "takePersistableUriPermission(READ) threw for $treeUri (alreadyPersisted=$alreadyPersisted)", se)
+            if (!alreadyPersisted) {
+                throw SecurityException(
+                    "Android non ha concesso il permesso di lettura permanente per questa cartella. Seleziona una cartella dedicata (es. Grimorio).",
+                    se,
+                )
+            }
+        }
+    }
+
+    /**
+     * Takes persistable READ-ONLY permission FIRST, releases stale permissions from any
+     * strictly DIFFERENT old root directory, and awaits saving the unique `rootFolderUri`
+     * in [UserPreferencesRepository] before any scan begins.
      */
     suspend fun persistRootFolderUri(treeUri: Uri) {
         val resolver = context.contentResolver
-        val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
-        try {
-            resolver.takePersistableUriPermission(treeUri, rwFlags)
-        } catch (rwEx: SecurityException) {
-            Log.w(TAG, "RW persistable permission refused for $treeUri, retrying READ-only", rwEx)
-            try {
-                resolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (readEx: SecurityException) {
-                // Some OEM providers return a tree URI that is already persisted or grant session access;
-                // never block saving if the URI is already persisted or readable in the current session.
-                Log.w(TAG, "READ persistable permission threw for $treeUri (checking existing/session access)", readEx)
-            }
-        }
+        // 1. Acquire READ-only persistable permission first
+        takeReadPersistablePermission(treeUri)
 
-        // Release stale persisted permissions ONLY for strictly DIFFERENT folders
-        // (normalized to prevent percent-encoding case differences like %3a vs %3A from revoking the active folder!)
+        // 2. Release stale persisted permissions ONLY for strictly DIFFERENT folders
         val activeKey = normalizeTreeUriKey(treeUri.toString())
         for (perm in resolver.persistedUriPermissions) {
             val permKey = normalizeTreeUriKey(perm.uri.toString())
@@ -84,10 +94,10 @@ class LibraryPreferencesRepository(
             }
         }
 
-        // Persist the unique rootFolderUri in UserPreferencesRepository (single source of truth)
+        // 3. Persist the unique rootFolderUri in UserPreferencesRepository (single source of truth)
         userPreferencesRepository.setRootFolderUri(treeUri.toString())
 
-        // Clean up legacy duplicate keys so there is only one stored directory
+        // 4. Clean up legacy duplicate keys so there is only one stored directory
         legacyDataStore.edit { prefs ->
             prefs.remove(KEY_ROOT_FOLDER_URI)
             prefs.remove(KEY_LEGACY_LIBRARY_TREE_URI)
@@ -101,14 +111,6 @@ class LibraryPreferencesRepository(
         val targetKey = normalizeTreeUriKey(treeUri.toString())
         return context.contentResolver.persistedUriPermissions.any { perm ->
             perm.isReadPermission && normalizeTreeUriKey(perm.uri.toString()) == targetKey
-        }
-    }
-
-    suspend fun hasWritePermissionForLibraryTree(): Boolean {
-        val uriStr = getRootFolderUri() ?: return false
-        val targetKey = normalizeTreeUriKey(uriStr)
-        return context.contentResolver.persistedUriPermissions.any { perm ->
-            perm.isWritePermission && normalizeTreeUriKey(perm.uri.toString()) == targetKey
         }
     }
 

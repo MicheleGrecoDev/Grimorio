@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Immutable
 data class LibrarySyncStatus(
@@ -29,9 +30,9 @@ data class LibrarySyncStatus(
 /**
  * Direct in-process background scan coordinator running on `Dispatchers.IO`.
  *
- * Scans instantaneously:
- * 1. When the single `rootFolderUri` is chosen or changed (Onboarding / Settings / Home).
- * 2. Automatically at app startup / resume.
+ * Eliminates `ON_RESUME` race conditions during `OpenDocumentTree` folder selection via
+ * [folderSelectionInFlight], ensuring `ON_RESUME` never triggers a scan against a stale URI
+ * before the newly selected `rootFolderUri` is persisted in DataStore.
  */
 class LibrarySyncScheduler(
     private val applicationScope: CoroutineScope,
@@ -42,14 +43,33 @@ class LibrarySyncScheduler(
     private val _syncStatusFlow = MutableStateFlow(LibrarySyncStatus())
     val syncStatusFlow: StateFlow<LibrarySyncStatus> = _syncStatusFlow.asStateFlow()
 
+    private val folderSelectionInFlight = AtomicBoolean(false)
+
     @Volatile
     private var activeScanJob: Job? = null
+
+    /** Prevents `ON_RESUME` from launching a stale-URI scan while `OpenDocumentTree` is active. */
+    fun beginFolderSelectionTransition() {
+        folderSelectionInFlight.set(true)
+    }
+
+    /** Clears the transition guard if the user dismisses `OpenDocumentTree` without selecting a folder. */
+    fun cancelFolderSelectionTransition() {
+        folderSelectionInFlight.set(false)
+    }
 
     fun enqueueImmediateSync(
         treeUri: Uri? = null,
         replaceExisting: Boolean = false,
         clearOutsideNewRoot: Boolean = false,
     ) {
+        if (!replaceExisting && folderSelectionInFlight.get()) {
+            return
+        }
+        if (replaceExisting) {
+            folderSelectionInFlight.set(false)
+        }
+
         val currentJob = activeScanJob
         if (currentJob != null && currentJob.isActive && !replaceExisting) {
             return
@@ -75,10 +95,6 @@ class LibrarySyncScheduler(
             _syncStatusFlow.value = LibrarySyncStatus(isScanning = true)
 
             try {
-                // Note: We do NOT pre-reject via persistedUriPermissions string equality before querying,
-                // because OEM providers can differ in URI percent-encoding case or grant session access.
-                // SafFastScanner queries ContentResolver directly and throws SafPermissionException
-                // if Android has genuinely revoked read access.
                 val summary = scannerProvider().synchronize(
                     treeUri = resolvedUri,
                     clearOutsideNewRoot = clearOutsideNewRoot,
@@ -118,12 +134,14 @@ class LibrarySyncScheduler(
                         ?: "Permesso di accesso alla cartella mancante o revocato. Riconferma la cartella libreria.",
                 )
             } catch (t: Throwable) {
+                val rootCause = t.cause ?: t
                 Log.e(TAG, "Unexpected error during library sync for $resolvedUri", t)
+                val detail = rootCause.localizedMessage?.takeIf { it.length > 4 }
+                    ?: "Errore interno durante l'analisi dei file (${rootCause.javaClass.simpleName})."
                 _syncStatusFlow.value = LibrarySyncStatus(
                     isScanning = false,
                     needsFolderPermission = false,
-                    lastError = t.localizedMessage
-                        ?: "Errore durante la scansione della cartella libreria.",
+                    lastError = detail,
                 )
             }
         }
