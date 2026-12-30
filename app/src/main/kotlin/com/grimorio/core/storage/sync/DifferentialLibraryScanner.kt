@@ -18,10 +18,16 @@ import com.grimorio.core.storage.saf.SafFastScanner
 import com.grimorio.core.storage.saf.ScannedSafDocument
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.coroutineContext
 
 data class ScanProgressUpdate(
@@ -92,6 +98,8 @@ class DifferentialLibraryScanner(
             }
 
             val allSnapshots = libraryDao.getAllScanSnapshots()
+            val totalPagesByItemId = readingProgressDao.getAllTotalPagesSnapshots()
+                .associate { it.itemId to it.totalPages }
             val presentUris = discoveredDocs.mapTo(HashSet(discoveredDocs.size * 2)) { it.uriString }
             val existingByUri = allSnapshots.associateBy { it.uri }
 
@@ -126,8 +134,9 @@ class DifferentialLibraryScanner(
                 try {
                     if (matchedByUri != null) {
                         retainedSnapshotIds.add(matchedByUri.id)
-                        val existingProgress = readingProgressDao.getProgress(matchedByUri.id)
-                        val missingTotalPages = (existingProgress?.totalPages ?: 0) <= 0
+                        val knownTotalPages = totalPagesByItemId[matchedByUri.id] ?: 0
+                        // Reflowable ebooks (EPUB/MOBI/AZW3) determine page count on reader layout, not during SAF scan
+                        val missingTotalPages = !doc.format.isEbook && knownTotalPages <= 0
                         val needsExternalUpgrade = !matchedByUri.isUserEdited &&
                             preferExternalCover != null &&
                             matchedByUri.coverCachePath != preferExternalCover
@@ -271,26 +280,40 @@ class DifferentialLibraryScanner(
                 }
             }
 
-            // ── STAGE 2: Enrich metadata, WebP cover thumbnails, partial hashes & page counts ──
+            // ── STAGE 2: Bounded-parallel metadata, WebP cover & page count enrichment ──
             val enrichTotal = pendingEnrichments.size
-            pendingEnrichments.forEachIndexed { idx, task ->
-                coroutineContext.ensureActive()
-                onProgress(
-                    ScanProgressUpdate(
-                        processedCount = idx + 1,
-                        totalCount = enrichTotal,
-                        currentFileName = task.doc.fileName,
-                    ),
-                )
-                try {
-                    val hadError = enrichIndexedDocument(task)
-                    if (hadError) corruptedCount++
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    Log.e(TAG, "Stage 2 enrichment failed for ${task.doc.fileName}", t)
-                    corruptedCount++
+            if (enrichTotal > 0) {
+                val semaphore = Semaphore(permits = STAGE2_CONCURRENCY)
+                val completedCounter = AtomicInteger(0)
+                val stage2Errors = AtomicInteger(0)
+                coroutineScope {
+                    pendingEnrichments.map { task ->
+                        async(Dispatchers.IO) {
+                            semaphore.withPermit {
+                                coroutineContext.ensureActive()
+                                val processed = completedCounter.incrementAndGet()
+                                onProgress(
+                                    ScanProgressUpdate(
+                                        processedCount = processed,
+                                        totalCount = enrichTotal,
+                                        currentFileName = task.doc.fileName,
+                                    ),
+                                )
+                                try {
+                                    if (enrichIndexedDocument(task)) {
+                                        stage2Errors.incrementAndGet()
+                                    }
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (t: Throwable) {
+                                    Log.e(TAG, "Stage 2 enrichment failed for ${task.doc.fileName}", t)
+                                    stage2Errors.incrementAndGet()
+                                }
+                            }
+                        }
+                    }.awaitAll()
                 }
+                corruptedCount += stage2Errors.get()
             }
 
             preferencesRepository.recordSyncCompleted()
@@ -416,5 +439,6 @@ class DifferentialLibraryScanner(
 
     companion object {
         private const val TAG = "DiffLibraryScanner"
+        private const val STAGE2_CONCURRENCY = 3
     }
 }

@@ -24,10 +24,10 @@
     *** INSTANCE;
 }
 
-# Apache Commons Compress & Junrar (optional compression/logging codecs not bundled in Android)
+# Apache Commons Compress & Native libarchive JNI bindings
 -dontwarn org.tukaani.xz.**
 -dontwarn com.github.luben.zstd.**
 -dontwarn org.brotli.dec.**
 -dontwarn org.apache.commons.codec.**
 -dontwarn org.slf4j.**
--dontwarn com.github.junrar.**
+-keep class me.zhanghai.android.libarchive.** { *; }

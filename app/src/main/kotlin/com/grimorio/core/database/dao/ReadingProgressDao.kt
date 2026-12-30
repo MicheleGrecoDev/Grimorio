@@ -1,5 +1,6 @@
 package com.grimorio.core.database.dao
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Query
 import androidx.room.Transaction
@@ -7,6 +8,11 @@ import androidx.room.Upsert
 import com.grimorio.core.database.entity.ReadingProgressEntity
 import com.grimorio.core.model.ReadingStatus
 import kotlinx.coroutines.flow.Flow
+
+data class ItemTotalPagesSnapshot(
+    @ColumnInfo(name = "item_id") val itemId: Long,
+    @ColumnInfo(name = "total_pages") val totalPages: Int,
+)
 
 @Dao
 interface ReadingProgressDao {
@@ -16,6 +22,9 @@ interface ReadingProgressDao {
 
     @Query("SELECT * FROM reading_progress WHERE item_id = :itemId LIMIT 1")
     suspend fun getProgress(itemId: Long): ReadingProgressEntity?
+
+    @Query("SELECT item_id, total_pages FROM reading_progress")
+    suspend fun getAllTotalPagesSnapshots(): List<ItemTotalPagesSnapshot>
 
     @Upsert
     suspend fun upsertProgress(entity: ReadingProgressEntity)

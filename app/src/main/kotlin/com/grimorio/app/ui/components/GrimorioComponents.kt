@@ -41,7 +41,6 @@ import com.grimorio.app.ui.theme.GrimorioTheme
 import com.grimorio.app.ui.theme.GrimorioTypeTokens
 import com.grimorio.app.ui.theme.LocalUserPreferences
 import com.grimorio.app.ui.theme.elasticPressScale
-import com.grimorio.app.ui.theme.enchantedGrimorioBorder
 import com.grimorio.core.model.LibraryItem
 import com.grimorio.core.preferences.HomeCardDensity
 import java.util.Locale
@@ -401,7 +400,6 @@ fun GrimorioPrimaryPillButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    enchantedGlow: Boolean = true,
     leadingIcon: ImageVector? = null,
     trailingIcon: ImageVector? = null,
     height: Dp = 56.dp,
@@ -419,14 +417,7 @@ fun GrimorioPrimaryPillButton(
         ),
         modifier = modifier
             .height(height)
-            .elasticPressScale(interactionSource)
-            .then(
-                if (enabled && enchantedGlow) {
-                    Modifier.enchantedGrimorioBorder(shape = GrimorioShapes.Pill, borderWidth = 1.6.dp)
-                } else {
-                    Modifier
-                },
-            ),
+            .elasticPressScale(interactionSource),
     ) {
         if (leadingIcon != null) {
             Icon(

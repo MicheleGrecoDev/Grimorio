@@ -96,3 +96,17 @@ interface ReaderEngine : Closeable {
         const val DEFAULT_VIEWPORT_MAX_PX = 2048
     }
 }
+
+/**
+ * Extended contract for offline text-bearing engines (EPUB, PDF, MOBI, AZW3) supporting
+ * local Text-To-Speech (`android.speech.tts.TextToSpeech`), interactive text selection,
+ * Room highlights, and offline system dictionary lookup.
+ */
+interface TextCapableReaderEngine : ReaderEngine {
+
+    /**
+     * Extracts readable paragraphs/blocks for [pageIndex] (0-based), 100% offline.
+     * Returns an empty list if the page contains only illustrations or scanned bitmaps without text.
+     */
+    suspend fun extractPageTextBlocks(pageIndex: Int): List<String>
+}

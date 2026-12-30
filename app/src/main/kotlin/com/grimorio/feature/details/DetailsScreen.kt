@@ -39,14 +39,12 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -65,7 +63,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -89,7 +86,6 @@ import com.grimorio.app.ui.components.GrimorioTopBar
 import com.grimorio.app.ui.icons.GrimorioIcons
 import com.grimorio.app.ui.theme.GrimorioShapes
 import com.grimorio.app.ui.theme.GrimorioTypeTokens
-import com.grimorio.app.ui.theme.LocalIsDarkTheme
 import com.grimorio.app.ui.theme.LocalReduceMotion
 import com.grimorio.app.ui.theme.LocalUserPreferences
 import com.grimorio.app.ui.theme.rememberBoundsTransform
@@ -148,7 +144,6 @@ fun DetailsRoute(
 
 @OptIn(
     ExperimentalMaterial3Api::class,
-    ExperimentalMaterial3ExpressiveApi::class,
     ExperimentalSharedTransitionApi::class,
 )
 @Composable
@@ -172,32 +167,11 @@ fun DetailsScreen(
     onFeedbackShown: () -> Unit,
 ) {
     val item = uiState.item
-    val isDark = LocalIsDarkTheme.current
     val userPrefs = LocalUserPreferences.current
     val reduceMotion = LocalReduceMotion.current
-    val useCoverColors = userPrefs.dynamicCoverColors
     val highContrast = userPrefs.highContrast
     val cardBorder = if (highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null
-    val baseScheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-
-    var extractedSeeds by remember { mutableStateOf<CoverPaletteGenerator.ExtractedSeedColors?>(null) }
-    LaunchedEffect(item?.coverCachePath, useCoverColors) {
-        extractedSeeds = if (useCoverColors) {
-            CoverPaletteGenerator.extractSeeds(item?.coverCachePath)
-        } else {
-            null
-        }
-    }
-
-    val dynamicCoverScheme = remember(baseScheme, extractedSeeds, isDark) {
-        val seeds = extractedSeeds
-        if (seeds != null) {
-            CoverPaletteGenerator.applySeedsToScheme(baseScheme, seeds, isDark)
-        } else {
-            baseScheme
-        }
-    }
 
     var showMetadataEditor by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -208,17 +182,7 @@ fun DetailsScreen(
         onFeedbackShown()
     }
 
-    val inheritedShapes = MaterialTheme.shapes
-    val inheritedTypography = MaterialTheme.typography
-    val inheritedMotion = MaterialTheme.motionScheme
-
-    MaterialExpressiveTheme(
-        colorScheme = dynamicCoverScheme,
-        motionScheme = inheritedMotion,
-        shapes = inheritedShapes,
-        typography = inheritedTypography,
-    ) {
-        Scaffold(
+    Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
@@ -602,7 +566,6 @@ fun DetailsScreen(
             }
         }
     }
-}
 
 private fun ReadingStatus.detailLabel(): String = when (this) {
     ReadingStatus.UNREAD -> "Da iniziare"

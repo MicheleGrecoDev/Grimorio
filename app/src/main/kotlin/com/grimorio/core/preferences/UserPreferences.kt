@@ -64,12 +64,11 @@ enum class TapZonePreset(val label: String, val subtitle: String) {
  */
 @Immutable
 data class UserPreferences(
-    // Sezione A — Aspetto & Estetica
-    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    // Sezione A — Aspetto & Estetica (Default prima accensione: Scuro + Grimorio Viola)
+    val themeMode: ThemeMode = ThemeMode.DARK,
     val amoledBlack: Boolean = false,
-    val useDynamicColor: Boolean = true,
+    val useDynamicColor: Boolean = false,
     val palette: AppPalette = AppPalette.INDACO,
-    val dynamicCoverColors: Boolean = true,
     val animationStyle: AnimationStyle = AnimationStyle.FANTASY_FLUID,
     val homeCardDensity: HomeCardDensity = HomeCardDensity.BALANCED,
     val showHomeFormatBadges: Boolean = true,
@@ -93,7 +92,7 @@ data class UserPreferences(
     val smartPanelView: Boolean = false,
     val tapZonePreset: TapZonePreset = TapZonePreset.STANDARD,
     val autoFitDoubleSpreads: Boolean = true,
-    val shakeToSurprise: Boolean = false,
+    val offsetCoverPage: Boolean = true,
     val readerPageTurnDepth: Boolean = true,
     val keepScreenOn: Boolean = true,
     val volumeKeysNavigation: Boolean = true,
@@ -105,6 +104,7 @@ data class UserPreferences(
     val rootFolderUri: String? = null,
     val homeClickBehavior: HomeClickBehavior = HomeClickBehavior.OPEN_DETAILS,
     val autoScanOnStartup: Boolean = true,
+    val hasCompletedOnboarding: Boolean = false,
 ) {
     val isMotionReduced: Boolean
         get() = reduceMotion || animationStyle == AnimationStyle.REDUCED

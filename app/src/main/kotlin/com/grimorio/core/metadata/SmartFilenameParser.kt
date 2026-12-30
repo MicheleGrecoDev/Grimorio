@@ -86,7 +86,7 @@ class SmartFilenameParser() {
             MANGA_HINT_REGEX.containsMatchIn(combinedContext) -> BookCategory.MANGA
             COMIC_HINT_REGEX.containsMatchIn(combinedContext) -> BookCategory.COMIC
             BOOK_HINT_REGEX.containsMatchIn(combinedContext) -> BookCategory.BOOK
-            format == BookFormat.PDF || format == BookFormat.EPUB -> BookCategory.BOOK
+            format == BookFormat.PDF || format?.isEbook == true -> BookCategory.BOOK
             else -> BookCategory.COMIC
         }
     }

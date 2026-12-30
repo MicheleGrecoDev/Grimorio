@@ -4,23 +4,26 @@ import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.grimorio.core.model.util.SafPathFormatter
+import com.grimorio.core.preferences.UserPreferencesRepository
 import com.grimorio.core.storage.backup.LocalBackupManager
 import com.grimorio.core.storage.preferences.LibraryPreferencesRepository
 import com.grimorio.core.storage.sync.LibrarySyncScheduler
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Immutable
 data class OnboardingUiState(
     val isPersistingPermission: Boolean = false,
     val isRestoringBackup: Boolean = false,
+    val selectedFolderLabel: String? = null,
     val backupSuccessMessage: String? = null,
     val errorMessage: String? = null,
 )
@@ -31,6 +34,7 @@ sealed interface OnboardingEffect {
 
 class OnboardingViewModel(
     private val preferencesRepository: LibraryPreferencesRepository,
+    private val userPreferencesRepository: UserPreferencesRepository,
     private val syncScheduler: LibrarySyncScheduler,
     private val localBackupManager: LocalBackupManager,
 ) : ViewModel() {
@@ -52,8 +56,12 @@ class OnboardingViewModel(
                     syncScheduler.enqueueImmediateSync(treeUri = treeUri, replaceExisting = true)
                 }
             }.onSuccess {
-                _uiState.update { it.copy(isPersistingPermission = false) }
-                _effects.send(OnboardingEffect.NavigateToLibrary)
+                _uiState.update {
+                    it.copy(
+                        isPersistingPermission = false,
+                        selectedFolderLabel = SafPathFormatter.toReadableTreePath(treeUri.toString()),
+                    )
+                }
             }.onFailure { error ->
                 _uiState.update {
                     it.copy(
@@ -62,6 +70,16 @@ class OnboardingViewModel(
                     )
                 }
             }
+        }
+    }
+
+    /** Marks onboarding as completed in DataStore and navigates immediately to Home. */
+    fun completeOnboarding() {
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                userPreferencesRepository.update { it.copy(hasCompletedOnboarding = true) }
+            }
+            _effects.send(OnboardingEffect.NavigateToLibrary)
         }
     }
 

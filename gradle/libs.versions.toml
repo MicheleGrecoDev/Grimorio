@@ -22,9 +22,8 @@ room = "2.8.4"
 datastore = "1.2.0"
 
 coil = "3.3.0"
-palette = "1.0.0"
 commonsCompress = "1.28.0"
-junrar = "7.5.5"
+libarchiveAndroid = "1.1.6"
 
 junit4 = "4.13.2"
 
@@ -59,9 +58,8 @@ androidx-datastore-preferences = { group = "androidx.datastore", name = "datasto
 coil-core = { group = "io.coil-kt.coil3", name = "coil", version.ref = "coil" }
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 
-androidx-palette-ktx = { group = "androidx.palette", name = "palette-ktx", version.ref = "palette" }
 apache-commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
-junrar = { group = "com.github.junrar", name = "junrar", version.ref = "junrar" }
+libarchive-android = { group = "me.zhanghai.android.libarchive", name = "library", version.ref = "libarchiveAndroid" }
 
 junit4 = { group = "junit", name = "junit", version.ref = "junit4" }
 

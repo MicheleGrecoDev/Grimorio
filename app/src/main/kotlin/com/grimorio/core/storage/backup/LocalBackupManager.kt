@@ -14,6 +14,7 @@ import com.grimorio.core.database.entity.ReaderSettingsOverrideEntity
 import com.grimorio.core.database.entity.ReadingHistoryEntity
 import com.grimorio.core.database.entity.ReadingProgressEntity
 import com.grimorio.core.database.entity.SeriesNoteEntity
+import com.grimorio.core.database.entity.TextHighlightEntity
 import com.grimorio.core.model.BookCategory
 import com.grimorio.core.model.BookFormat
 import com.grimorio.core.model.ReaderScaleType
@@ -43,11 +44,10 @@ import java.util.zip.ZipOutputStream
 
 @Serializable
 data class BackupPreferencesDto(
-    val themeMode: String = ThemeMode.SYSTEM.name,
+    val themeMode: String = ThemeMode.DARK.name,
     val amoledBlack: Boolean = false,
-    val useDynamicColor: Boolean = true,
+    val useDynamicColor: Boolean = false,
     val palette: String = AppPalette.INDACO.name,
-    val dynamicCoverColors: Boolean = true,
     val animationStyle: String = AnimationStyle.FANTASY_FLUID.name,
     val homeCardDensity: String = HomeCardDensity.BALANCED.name,
     val showHomeFormatBadges: Boolean = true,
@@ -68,7 +68,7 @@ data class BackupPreferencesDto(
     val smartPanelView: Boolean = false,
     val tapZonePreset: String = TapZonePreset.STANDARD.name,
     val autoFitDoubleSpreads: Boolean = true,
-    val shakeToSurprise: Boolean = false,
+    val offsetCoverPage: Boolean = true,
     val readerPageTurnDepth: Boolean = true,
     val volumeKeysNavigation: Boolean = true,
     val invertVolumeKeys: Boolean = false,
@@ -150,6 +150,16 @@ data class BackupPinDto(
 )
 
 @Serializable
+data class BackupHighlightDto(
+    val itemId: Long,
+    val pageIndex: Int,
+    val selectedText: String,
+    val startOffset: Int,
+    val endOffset: Int,
+    val createdAt: Long,
+)
+
+@Serializable
 data class BackupManifestDto(
     val formatVersion: Int = 2,
     val createdAtMillis: Long,
@@ -162,6 +172,7 @@ data class BackupManifestDto(
     val history: List<BackupHistoryDto> = emptyList(),
     val seriesNotes: List<BackupSeriesNoteDto> = emptyList(),
     val pins: List<BackupPinDto> = emptyList(),
+    val highlights: List<BackupHighlightDto> = emptyList(),
 )
 
 data class BackupRestoreSummary(
@@ -262,6 +273,9 @@ class LocalBackupManager(
                 pins = backupDao.getAllPinnedReferences().map {
                     BackupPinDto(it.itemId, it.pageIndex, it.label)
                 },
+                highlights = backupDao.getAllTextHighlights().map {
+                    BackupHighlightDto(it.itemId, it.pageIndex, it.selectedText, it.startOffset, it.endOffset, it.createdAt)
+                },
             )
 
             val outStream = context.contentResolver.openOutputStream(destinationUri)
@@ -330,7 +344,10 @@ class LocalBackupManager(
             val manifest = decodeManifestJson(rawManifest)
 
             userPreferencesRepository.update { current ->
-                manifest.preferences.toDomain().copy(rootFolderUri = current.rootFolderUri)
+                manifest.preferences.toDomain().copy(
+                    rootFolderUri = current.rootFolderUri,
+                    hasCompletedOnboarding = current.hasCompletedOnboarding,
+                )
             }
 
             var restoredProgress = 0
@@ -472,6 +489,22 @@ class LocalBackupManager(
                         ),
                     )
                 }
+
+                for (hl in manifest.highlights) {
+                    val mappedId = idMap[hl.itemId] ?: continue
+                    if (backupDao.countTextHighlight(mappedId, hl.pageIndex, hl.startOffset, hl.endOffset) == 0) {
+                        backupDao.insertTextHighlight(
+                            TextHighlightEntity(
+                                itemId = mappedId,
+                                pageIndex = hl.pageIndex,
+                                selectedText = hl.selectedText,
+                                startOffset = hl.startOffset,
+                                endOffset = hl.endOffset,
+                                createdAt = hl.createdAt,
+                            ),
+                        )
+                    }
+                }
             }
 
             BackupRestoreSummary(
@@ -511,7 +544,6 @@ internal fun UserPreferences.toBackupDto(): BackupPreferencesDto = BackupPrefere
     amoledBlack = amoledBlack,
     useDynamicColor = useDynamicColor,
     palette = palette.name,
-    dynamicCoverColors = dynamicCoverColors,
     animationStyle = animationStyle.name,
     homeCardDensity = homeCardDensity.name,
     showHomeFormatBadges = showHomeFormatBadges,
@@ -532,7 +564,7 @@ internal fun UserPreferences.toBackupDto(): BackupPreferencesDto = BackupPrefere
     smartPanelView = smartPanelView,
     tapZonePreset = tapZonePreset.name,
     autoFitDoubleSpreads = autoFitDoubleSpreads,
-    shakeToSurprise = shakeToSurprise,
+    offsetCoverPage = offsetCoverPage,
     readerPageTurnDepth = readerPageTurnDepth,
     volumeKeysNavigation = volumeKeysNavigation,
     invertVolumeKeys = invertVolumeKeys,
@@ -551,11 +583,10 @@ internal fun BackupPreferencesDto.toDomain(): UserPreferences {
         if (reduceMotion) AnimationStyle.REDUCED else AnimationStyle.FANTASY_FLUID,
     )
     return UserPreferences(
-        themeMode = themeMode.asBackupEnum(ThemeMode.SYSTEM),
+        themeMode = themeMode.asBackupEnum(ThemeMode.DARK),
         amoledBlack = amoledBlack,
         useDynamicColor = useDynamicColor,
         palette = palette.asBackupEnum(AppPalette.INDACO),
-        dynamicCoverColors = dynamicCoverColors,
         animationStyle = resolvedAnim,
         homeCardDensity = homeCardDensity.asBackupEnum(HomeCardDensity.BALANCED),
         showHomeFormatBadges = showHomeFormatBadges,
@@ -576,7 +607,7 @@ internal fun BackupPreferencesDto.toDomain(): UserPreferences {
         smartPanelView = smartPanelView,
         tapZonePreset = tapZonePreset.asBackupEnum(TapZonePreset.STANDARD),
         autoFitDoubleSpreads = autoFitDoubleSpreads,
-        shakeToSurprise = shakeToSurprise,
+        offsetCoverPage = offsetCoverPage,
         readerPageTurnDepth = readerPageTurnDepth,
         volumeKeysNavigation = volumeKeysNavigation,
         invertVolumeKeys = invertVolumeKeys,

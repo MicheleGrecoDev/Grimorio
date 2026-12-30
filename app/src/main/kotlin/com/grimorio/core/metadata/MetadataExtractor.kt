@@ -4,17 +4,20 @@ import android.os.ParcelFileDescriptor
 import com.grimorio.core.model.BookFormat
 import com.grimorio.core.model.ParsedMetadata
 import com.grimorio.core.storage.saf.PfdSeekableByteChannel
+import com.grimorio.engine.comic.LibArchiveSafReader
+import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
 
 /**
- * Unified facade that combines archive/document embedded metadata (`ComicInfo.xml`, `.opf`, PDF `/Info`)
- * with [SmartFilenameParser] fallbacks and folder-context category detection.
+ * Unified facade that combines archive/document embedded metadata (`ComicInfo.xml`, `.opf`,
+ * MOBI/AZW3 `EXTH`, PDF `/Info`) with [SmartFilenameParser] fallbacks and folder-context category detection.
  */
 class MetadataExtractor(
     private val smartFilenameParser: SmartFilenameParser,
     private val comicInfoXmlParser: ComicInfoXmlParser,
     private val pdfMetadataExtractor: PdfMetadataExtractor,
     private val epubOpfParser: EpubOpfParser = EpubOpfParser(),
+    private val mobiAzw3Parser: MobiAzw3Parser = MobiAzw3Parser(),
 ) {
 
     fun extract(
@@ -35,12 +38,15 @@ class MetadataExtractor(
                     val channel = PfdSeekableByteChannel(pfd, closePfdOnClose = false)
                     comicInfoXmlParser.parseFromChannel(channel)
                 }
-                BookFormat.CBR -> {
+                BookFormat.CBR, BookFormat.CB7 -> {
                     val channel = PfdSeekableByteChannel(pfd, closePfdOnClose = false)
                     if (hasZipSignature(channel)) {
                         comicInfoXmlParser.parseFromChannel(channel)
                     } else {
-                        null
+                        val xmlBytes = LibArchiveSafReader.extractFirstMatchingEntry(pfd) { path ->
+                            path.substringAfterLast('/').equals("ComicInfo.xml", ignoreCase = true)
+                        }
+                        xmlBytes?.let { comicInfoXmlParser.parseXmlStream(ByteArrayInputStream(it)) }
                     }
                 }
                 BookFormat.PDF -> {
@@ -51,6 +57,10 @@ class MetadataExtractor(
                 BookFormat.EPUB -> {
                     val channel = PfdSeekableByteChannel(pfd, closePfdOnClose = false)
                     epubOpfParser.parseFromChannel(channel)
+                }
+                BookFormat.MOBI, BookFormat.AZW3 -> {
+                    val channel = PfdSeekableByteChannel(pfd, closePfdOnClose = false)
+                    mobiAzw3Parser.parseMetadata(channel)
                 }
             }
         }.getOrNull()

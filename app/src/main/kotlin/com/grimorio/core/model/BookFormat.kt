@@ -5,13 +5,16 @@ enum class BookFormat(val extensions: Set<String>) {
     ZIP(setOf("zip")),
     PDF(setOf("pdf")),
     EPUB(setOf("epub")),
-    CBR(setOf("cbr"));
+    CBR(setOf("cbr")),
+    CB7(setOf("cb7")),
+    MOBI(setOf("mobi")),
+    AZW3(setOf("azw3"));
 
     val isComicArchive: Boolean
-        get() = this == CBZ || this == ZIP || this == CBR
+        get() = this == CBZ || this == ZIP || this == CBR || this == CB7
 
     val isEbook: Boolean
-        get() = this == EPUB
+        get() = this == EPUB || this == MOBI || this == AZW3
 
     companion object {
         fun fromExtension(extension: String): BookFormat? {
@@ -36,12 +39,15 @@ enum class BookFormat(val extensions: Set<String>) {
                 "application/epub+zip", "application/epub" -> EPUB
                 "application/vnd.comicbook+zip", "application/x-cbz" -> CBZ
                 "application/vnd.comicbook-rar", "application/x-cbr" -> CBR
+                "application/x-cb7", "application/vnd.comicbook+7z" -> CB7
+                "application/x-mobipocket-ebook" -> MOBI
+                "application/vnd.amazon.mobi8-ebook", "application/vnd.amazon.ebook" -> AZW3
                 else -> null
             }
         }
 
         /**
-         * Matches all supported book/archive MIME types (including ZIP/RAR),
+         * Matches all supported book/archive MIME types (including ZIP/RAR/7Z),
          * used when resolving external "Open with Grimorio" intents.
          */
         fun fromMimeType(mimeType: String?): BookFormat? {
@@ -50,6 +56,7 @@ enum class BookFormat(val extensions: Set<String>) {
             return when (normalized) {
                 "application/zip", "application/x-zip-compressed" -> ZIP
                 "application/x-rar-compressed", "application/vnd.rar" -> CBR
+                "application/x-7z-compressed" -> CB7
                 else -> null
             }
         }

@@ -35,7 +35,7 @@ class SafPermissionException(message: String, cause: Throwable? = null) : Securi
  * 1. Strictly avoids `DocumentFile.listFiles()` — queries [android.content.ContentResolver] directly
  *    via [DocumentsContract.buildChildDocumentsUriUsingTree].
  * 2. Matches book files STRICTLY by case-insensitive filename extension
- *    (`.cbz`, `.zip`, `.cbr`, `.pdf`, `.epub`) — NEVER filters files by `MIME_TYPE`.
+ *    (`.cbz`, `.zip`, `.cbr`, `.cb7`, `.pdf`, `.epub`, `.mobi`, `.azw3`) — NEVER filters files by `MIME_TYPE`.
  * 3. Propagates root-level permission/query failures instead of silently returning an empty list
  *    (preventing accidental DB wipes when Android revokes SAF permissions).
  */

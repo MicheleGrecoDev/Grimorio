@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 
 sealed interface AppStartupState {
     data object Loading : AppStartupState
-    data class Ready(val hasConfiguredLibrary: Boolean) : AppStartupState
+    data class Ready(val startOnLibrary: Boolean) : AppStartupState
 }
 
 class MainViewModel(
@@ -35,7 +35,9 @@ class MainViewModel(
             if (hasLibrary && loadedPrefs.autoScanOnStartup) {
                 syncScheduler.enqueueImmediateSync(replaceExisting = false)
             }
-            _startupState.value = AppStartupState.Ready(hasConfiguredLibrary = hasLibrary)
+            _startupState.value = AppStartupState.Ready(
+                startOnLibrary = loadedPrefs.hasCompletedOnboarding,
+            )
         }
     }
 }

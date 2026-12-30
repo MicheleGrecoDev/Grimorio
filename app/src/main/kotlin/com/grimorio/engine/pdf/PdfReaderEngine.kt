@@ -7,11 +7,14 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
+import com.grimorio.core.storage.saf.PfdSeekableByteChannel
 import com.grimorio.core.storage.saf.SeekableSafDescriptor
 import com.grimorio.engine.api.NormalizedRect
 import com.grimorio.engine.api.PageDimensions
 import com.grimorio.engine.api.ReaderEngine
+import com.grimorio.engine.api.TextCapableReaderEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -33,15 +36,18 @@ import kotlin.math.roundToInt
  */
 class PdfReaderEngine(
     private val appContext: Context,
-) : ReaderEngine {
+) : TextCapableReaderEngine {
 
     private val rendererMutex = Mutex()
 
     private var safDescriptor: SeekableSafDescriptor? = null
     private var pfd: ParcelFileDescriptor? = null
+    private var textDupChannel: PfdSeekableByteChannel? = null
+    private var offlineTextExtractor: PdfOfflineTextExtractor? = null
     private var pdfRenderer: PdfRenderer? = null
     private var cachedPageCount: Int = 0
     private val dimensionsCache = ConcurrentHashMap<Int, PageDimensions>()
+    private val extractedTextCache = ConcurrentHashMap<Int, List<String>>()
 
     @Volatile
     private var isClosed: Boolean = false
@@ -53,18 +59,24 @@ class PdfReaderEngine(
 
             val openedSaf = SeekableSafDescriptor.open(appContext, uri)
             val descriptor = openedSaf.pfd
+            val dupForText = runCatching { ParcelFileDescriptor.dup(descriptor.fileDescriptor) }.getOrNull()
 
             try {
                 val renderer = PdfRenderer(descriptor)
                 if (renderer.pageCount <= 0) {
                     renderer.close()
+                    runCatching { dupForText?.close() }
                     throw IllegalStateException("Il documento PDF non contiene pagine")
                 }
+                val dupChannel = dupForText?.let { PfdSeekableByteChannel(it, closePfdOnClose = true) }
                 safDescriptor = openedSaf
                 pfd = descriptor
+                textDupChannel = dupChannel
+                offlineTextExtractor = dupChannel?.let(::PdfOfflineTextExtractor)
                 pdfRenderer = renderer
                 cachedPageCount = renderer.pageCount
             } catch (t: Throwable) {
+                runCatching { dupForText?.close() }
                 runCatching { openedSaf.close() }
                 throw t
             }
@@ -72,6 +84,41 @@ class PdfReaderEngine(
     }
 
     override fun getPageCount(): Int = cachedPageCount
+
+    override suspend fun extractPageTextBlocks(pageIndex: Int): List<String> = withContext(Dispatchers.IO) {
+        extractedTextCache[pageIndex]?.let { return@withContext it }
+
+        val extracted = rendererMutex.withLock {
+            extractedTextCache[pageIndex]?.let { return@withLock it }
+            if (isClosed || pageIndex !in 0 until cachedPageCount) return@withLock emptyList()
+
+            val nativeBlocks = if (Build.VERSION.SDK_INT >= 35) {
+                runCatching {
+                    val renderer = requireActiveRenderer()
+                    renderer.openPage(pageIndex).use { page ->
+                        val rawJoined = page.textContents
+                            .mapNotNull { it.text.trim().takeIf(String::isNotEmpty) }
+                            .joinToString("\n\n")
+                        PdfOfflineTextExtractor.normalizeIntoParagraphs(rawJoined)
+                    }
+                }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+
+            val resolved = if (nativeBlocks.isNotEmpty()) {
+                nativeBlocks
+            } else {
+                runCatching {
+                    offlineTextExtractor?.extractPageParagraphs(pageIndex).orEmpty()
+                }.getOrDefault(emptyList())
+            }
+
+            extractedTextCache[pageIndex] = resolved
+            resolved
+        }
+        extracted
+    }
 
     override suspend fun getPageDimensions(pageIndex: Int): PageDimensions = withContext(Dispatchers.IO) {
         dimensionsCache[pageIndex]?.let { return@withContext it }
@@ -193,7 +240,11 @@ class PdfReaderEngine(
 
     private fun closeInternal() {
         dimensionsCache.clear()
+        extractedTextCache.clear()
         cachedPageCount = 0
+        offlineTextExtractor = null
+        runCatching { textDupChannel?.close() }
+        textDupChannel = null
         // Note: PdfRenderer.close() also closes the underlying ParcelFileDescriptor,
         // and we guard pfd.close() with runCatching for idempotency.
         runCatching { pdfRenderer?.close() }

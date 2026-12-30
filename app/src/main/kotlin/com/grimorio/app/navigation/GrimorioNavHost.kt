@@ -4,8 +4,10 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -15,6 +17,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -205,7 +208,40 @@ fun GrimorioNavHost(
                 )
             }
 
-            composable<LibraryDestination> {
+            composable<LibraryDestination>(
+                exitTransition = {
+                    if (targetState.destination.hasRoute<SettingsDestination>()) {
+                        if (reduceMotion) {
+                            ExitTransition.None
+                        } else {
+                            slideOutHorizontally(
+                                targetOffsetX = { it / 5 },
+                                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+                            ) + fadeOut(
+                                animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+                            )
+                        }
+                    } else {
+                        null
+                    }
+                },
+                popEnterTransition = {
+                    if (initialState.destination.hasRoute<SettingsDestination>()) {
+                        if (reduceMotion) {
+                            EnterTransition.None
+                        } else {
+                            slideInHorizontally(
+                                initialOffsetX = { it / 5 },
+                                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+                            ) + fadeIn(
+                                animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+                            )
+                        }
+                    } else {
+                        null
+                    }
+                },
+            ) {
                 LibraryRoute(
                     onOpenSettings = { navController.navigate(SettingsDestination) },
                     sharedTransitionScope = this@SharedTransitionLayout,
@@ -219,7 +255,34 @@ fun GrimorioNavHost(
                 )
             }
 
-            composable<SettingsDestination> {
+            composable<SettingsDestination>(
+                enterTransition = {
+                    if (reduceMotion) {
+                        EnterTransition.None
+                    } else {
+                        // Transizione calma a tendina da sinistra verso destra (Home -> Impostazioni)
+                        slideInHorizontally(
+                            initialOffsetX = { -it / 3 },
+                            animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+                        ) + fadeIn(
+                            animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+                        )
+                    }
+                },
+                popExitTransition = {
+                    if (reduceMotion) {
+                        ExitTransition.None
+                    } else {
+                        // Uscita speculare calma verso sinistra (Impostazioni -> Home)
+                        slideOutHorizontally(
+                            targetOffsetX = { -it / 3 },
+                            animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing),
+                        ) + fadeOut(
+                            animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+                        )
+                    }
+                },
+            ) {
                 SettingsRoute(
                     onNavigateBack = { navController.popBackStack() },
                 )
@@ -250,6 +313,16 @@ fun GrimorioNavHost(
                     itemId = route.itemId,
                     initialPage = route.initialPage.takeIf { it >= 0 },
                     onNavigateBack = { navController.popBackStack() },
+                    onOpenNextVolume = { nextItemId ->
+                        navController.navigate(
+                            ReaderDestination(
+                                itemId = nextItemId,
+                                initialPage = 0,
+                            ),
+                        ) {
+                            popUpTo(backStackEntry.destination.id) { inclusive = true }
+                        }
+                    },
                 )
             }
 

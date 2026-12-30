@@ -387,22 +387,6 @@ fun SettingsScreen(
                     onClick = { activeModal = ActiveSettingsModal.PALETTE },
                 )
                 GrimorioSettingCard(
-                    icon = GrimorioIcons.Image,
-                    title = "Colore dinamico da copertina",
-                    subtitle = if (prefs.dynamicCoverColors) {
-                        "Attivo nella Scheda Contenuto"
-                    } else {
-                        "Disattivato (usa sempre la palette scelta)"
-                    },
-                    onClick = { onUpdate { it.copy(dynamicCoverColors = !prefs.dynamicCoverColors) } },
-                    trailingContent = {
-                        Switch(
-                            checked = prefs.dynamicCoverColors,
-                            onCheckedChange = { v -> onUpdate { it.copy(dynamicCoverColors = v) } },
-                        )
-                    },
-                )
-                GrimorioSettingCard(
                     icon = GrimorioIcons.AutoAwesome,
                     title = "Stile animazioni",
                     subtitle = prefs.animationStyle.label,
@@ -435,6 +419,18 @@ fun SettingsScreen(
                     title = "Adattamento pagina predefinito",
                     subtitle = scaleSubtitle,
                     onClick = { activeModal = ActiveSettingsModal.PAGE_SCALE },
+                )
+                GrimorioSettingCard(
+                    icon = GrimorioIcons.AutoStories,
+                    title = "Sfalsa copertina",
+                    subtitle = "In modalità doppia pagina (orizzontale/tablet) mantiene la Pagina 1 singola per allineare le tavole 2-3, 4-5…",
+                    onClick = { onUpdate { it.copy(offsetCoverPage = !prefs.offsetCoverPage) } },
+                    trailingContent = {
+                        Switch(
+                            checked = prefs.offsetCoverPage,
+                            onCheckedChange = { v -> onUpdate { it.copy(offsetCoverPage = v) } },
+                        )
+                    },
                 )
                 GrimorioSettingCard(
                     icon = GrimorioIcons.Fullscreen,

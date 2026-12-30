@@ -8,10 +8,7 @@ import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.system.Os
-import android.system.OsConstants
 import android.util.LruCache
-import com.github.junrar.Archive
 import com.grimorio.core.model.util.NaturalSortComparator
 import com.grimorio.core.model.util.asNonClosingChannel
 import com.grimorio.core.model.util.isArchiveImageEntry
@@ -27,7 +24,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipFile
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
@@ -35,20 +31,22 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Random-access CBZ / ZIP / CBR [ReaderEngine] operating strictly via SAF
- * `ContentResolver.openFileDescriptor(uri, "r")` and GC-safe [PfdSeekableByteChannel] (`Os.pread`).
+ * Random-access CBZ / ZIP / CBR (RAR4 & RAR5) / CB7 (7-Zip) [ReaderEngine] operating strictly
+ * via SAF `ContentResolver.openFileDescriptor(uri, "r")`, GC-safe [PfdSeekableByteChannel],
+ * and native NDK/JNI `libarchive` ([LibArchiveSafReader]).
  *
  * Key guarantees:
  * - Never uses `java.io.File(uri.path)`.
- * - Zero temporary archive copies on disk.
+ * - Zero full-archive decompression to temporary disk storage.
  * - Mandatory [NaturalSortComparator] ordering of archive image entries (`2.jpg` < `10.jpg`).
- * - Supports standard ZIP/CBZ archives, ZIP-disguised `.cbr` archives, and RAR4 `.cbr` archives.
+ * - Supports standard ZIP/CBZ archives via O(1) central-directory random access and
+ *   `.cbr` (RAR4 & RAR5), `.cb7` (7-Zip), and exotic compressed archives natively via `libarchive`.
  */
 class ComicReaderEngine(
     private val appContext: Context,
 ) : ReaderEngine {
 
-    private enum class ArchiveBackend { NONE, ZIP, RAR4 }
+    private enum class ArchiveBackend { NONE, ZIP, LIBARCHIVE }
 
     private val archiveMutex = Mutex()
 
@@ -58,7 +56,7 @@ class ComicReaderEngine(
     private var zipFile: ZipFile? = null
     private var backend: ArchiveBackend = ArchiveBackend.NONE
     private var sortedZipEntries: List<ZipArchiveEntry> = emptyList()
-    private var sortedRarEntryNames: List<String> = emptyList()
+    private var sortedLibArchivePaths: List<String> = emptyList()
     private val dimensionsCache = ConcurrentHashMap<Int, PageDimensions>()
 
     // 24 MB in-memory LRU cache of compressed single-page bytes for zero-I/O pinch-to-zoom tiling
@@ -83,90 +81,69 @@ class ComicReaderEngine(
                 seekChannel.position(0L)
                 val magicRead = seekChannel.read(magic)
 
-                val isRar = magicRead >= 7 &&
-                    magic.get(0) == 0x52.toByte() && // 'R'
-                    magic.get(1) == 0x61.toByte() && // 'a'
-                    magic.get(2) == 0x72.toByte() && // 'r'
-                    magic.get(3) == 0x21.toByte() && // '!'
-                    magic.get(4) == 0x1A.toByte() &&
-                    magic.get(5) == 0x07.toByte()
+                val isZipMagic = magicRead >= 4 &&
+                    magic.get(0) == 0x50.toByte() && // 'P'
+                    magic.get(1) == 0x4B.toByte()    // 'K'
 
-                if (isRar) {
-                    val isRar5 = magicRead >= 8 && magic.get(6) == 0x01.toByte() && magic.get(7) == 0x00.toByte()
-                    if (isRar5) {
-                        throw IOException(
-                            "Questo archivio .cbr utilizza il formato proprietario RAR5. Convertilo in .cbz o .zip per la lettura diretta.",
-                        )
-                    }
+                var openedViaZip = false
+                if (isZipMagic) {
+                    val zipAttempt = runCatching {
+                        val openedZip = runCatching {
+                            seekChannel.position(0L)
+                            ZipFile.Builder()
+                                .setSeekableByteChannel(seekChannel.asNonClosingChannel())
+                                .setUseUnicodeExtraFields(true)
+                                .setIgnoreLocalFileHeader(true)
+                                .get()
+                        }.getOrElse {
+                            seekChannel.position(0L)
+                            ZipFile.Builder()
+                                .setSeekableByteChannel(seekChannel.asNonClosingChannel())
+                                .setUseUnicodeExtraFields(true)
+                                .setIgnoreLocalFileHeader(false)
+                                .get()
+                        }
 
-                    val rarPages = ParcelFileDescriptor.dup(descriptor.fileDescriptor).use { dup ->
-                        runCatching { Os.lseek(dup.fileDescriptor, 0L, OsConstants.SEEK_SET) }
-                        ParcelFileDescriptor.AutoCloseInputStream(dup).use { stream ->
-                            Archive(stream).use { rar ->
-                                rar.fileHeaders
-                                    .filter { !it.isDirectory && isArchiveImageEntry(it.fileName.replace('\\', '/')) }
-                                    .map { it.fileName }
-                                    .distinct()
-                                    .sortedWith { a, b ->
-                                        NaturalSortComparator.compare(
-                                            a.replace('\\', '/'),
-                                            b.replace('\\', '/'),
-                                        )
-                                    }
+                        val pages = ArrayList<ZipArchiveEntry>()
+                        val enumeration = openedZip.entries
+                        while (enumeration.hasMoreElements()) {
+                            val entry = enumeration.nextElement()
+                            if (!entry.isDirectory && isArchiveImageEntry(entry.name)) {
+                                pages.add(entry)
                             }
                         }
-                    }
 
-                    if (rarPages.isEmpty()) {
-                        throw IOException("Nessuna pagina immagine valida trovata nell'archivio CBR.")
-                    }
-
-                    safDescriptor = openedSaf
-                    pfd = descriptor
-                    pfdChannel = seekChannel
-                    backend = ArchiveBackend.RAR4
-                    sortedRarEntryNames = rarPages
-                } else {
-                    val openedZip = runCatching {
-                        seekChannel.position(0L)
-                        ZipFile.Builder()
-                            .setSeekableByteChannel(seekChannel.asNonClosingChannel())
-                            .setUseUnicodeExtraFields(true)
-                            .setIgnoreLocalFileHeader(true)
-                            .get()
-                    }.getOrElse {
-                        seekChannel.position(0L)
-                        ZipFile.Builder()
-                            .setSeekableByteChannel(seekChannel.asNonClosingChannel())
-                            .setUseUnicodeExtraFields(true)
-                            .setIgnoreLocalFileHeader(false)
-                            .get()
-                    }
-
-                    val pages = ArrayList<ZipArchiveEntry>()
-                    val enumeration = openedZip.entries
-                    while (enumeration.hasMoreElements()) {
-                        val entry = enumeration.nextElement()
-                        if (!entry.isDirectory && isArchiveImageEntry(entry.name)) {
-                            pages.add(entry)
+                        pages.sortWith { a, b ->
+                            NaturalSortComparator.compare(a.name, b.name)
                         }
-                    }
 
-                    pages.sortWith { a, b ->
-                        NaturalSortComparator.compare(a.name, b.name)
-                    }
+                        if (pages.isEmpty()) {
+                            openedZip.close()
+                            throw IOException("Nessuna pagina immagine valida trovata nell'archivio CBZ/ZIP.")
+                        }
 
-                    if (pages.isEmpty()) {
-                        openedZip.close()
-                        throw IOException("Nessuna pagina immagine valida trovata nell'archivio CBZ/ZIP.")
+                        safDescriptor = openedSaf
+                        pfd = descriptor
+                        pfdChannel = seekChannel
+                        zipFile = openedZip
+                        backend = ArchiveBackend.ZIP
+                        sortedZipEntries = pages
+                    }
+                    openedViaZip = zipAttempt.isSuccess
+                }
+
+                if (!openedViaZip) {
+                    // Native NDK/JNI libarchive path: handles RAR4, RAR5 (.cbr), 7-Zip (.cb7), TAR, Zstd/LZMA ZIPs
+                    val nativePages = LibArchiveSafReader.listSortedImagePaths(descriptor)
+                    if (nativePages.isEmpty()) {
+                        throw IOException("Nessuna pagina immagine valida trovata nell'archivio fumetto.")
                     }
 
                     safDescriptor = openedSaf
                     pfd = descriptor
                     pfdChannel = seekChannel
-                    zipFile = openedZip
-                    backend = ArchiveBackend.ZIP
-                    sortedZipEntries = pages
+                    backend = ArchiveBackend.LIBARCHIVE
+                    sortedLibArchivePaths = nativePages
                 }
             } catch (t: Throwable) {
                 runCatching { openedSaf.close() }
@@ -177,7 +154,7 @@ class ComicReaderEngine(
 
     override fun getPageCount(): Int = when (backend) {
         ArchiveBackend.ZIP -> sortedZipEntries.size
-        ArchiveBackend.RAR4 -> sortedRarEntryNames.size
+        ArchiveBackend.LIBARCHIVE -> sortedLibArchivePaths.size
         ArchiveBackend.NONE -> 0
     }
 
@@ -300,11 +277,12 @@ class ComicReaderEngine(
                         stream.readBytes()
                     }
                 }
-                ArchiveBackend.RAR4 -> {
-                    val activePfd = pfd ?: throw IOException("Archivio CBR non aperto")
-                    val targetName = sortedRarEntryNames.getOrNull(pageIndex)
-                        ?: throw IndexOutOfBoundsException("Pagina $pageIndex fuori range")
-                    extractRarPageAndPrefetchNeighbors(activePfd, pageIndex, targetName)
+                ArchiveBackend.LIBARCHIVE -> {
+                    val activePfd = pfd ?: throw IOException("Archivio CBR/CB7 non aperto")
+                    if (pageIndex !in sortedLibArchivePaths.indices) {
+                        throw IndexOutOfBoundsException("Pagina $pageIndex fuori range")
+                    }
+                    extractLibArchivePageAndPrefetchNeighbors(activePfd, pageIndex)
                 }
                 ArchiveBackend.NONE -> throw IOException("Nessun archivio aperto")
             }
@@ -318,41 +296,28 @@ class ComicReaderEngine(
         return readBytes
     }
 
-    private fun extractRarPageAndPrefetchNeighbors(
+    private fun extractLibArchivePageAndPrefetchNeighbors(
         activePfd: ParcelFileDescriptor,
         targetIndex: Int,
-        targetName: String,
     ): ByteArray {
-        val wantedIndices = setOf(targetIndex, targetIndex + 1, targetIndex + 2)
-            .filter { it in sortedRarEntryNames.indices }
-        val nameToIndex = wantedIndices.associateBy { sortedRarEntryNames[it] }
-        var targetBytes: ByteArray? = null
+        val wantedIndices = listOf(targetIndex, targetIndex + 1, targetIndex + 2)
+            .filter { idx ->
+                idx in sortedLibArchivePaths.indices &&
+                    (idx == targetIndex || synchronized(compressedPageCache) { compressedPageCache.get(idx) == null })
+            }
+        val pathToIndex = wantedIndices.associateBy { sortedLibArchivePaths[it] }
+        val extractedMap = LibArchiveSafReader.extractEntries(activePfd, pathToIndex)
 
-        ParcelFileDescriptor.dup(activePfd.fileDescriptor).use { dup ->
-            // CRITICAL: dup() shares the open file description offset in POSIX; seek back to 0 before reading RAR!
-            runCatching { Os.lseek(dup.fileDescriptor, 0L, OsConstants.SEEK_SET) }
-            ParcelFileDescriptor.AutoCloseInputStream(dup).use { stream ->
-                Archive(stream).use { rar ->
-                    var foundCount = 0
-                    for (header in rar.fileHeaders) {
-                        val matchedIdx = nameToIndex[header.fileName] ?: continue
-                        val baos = ByteArrayOutputStream()
-                        rar.extractFile(header, baos)
-                        val extracted = baos.toByteArray()
-                        if (matchedIdx == targetIndex) {
-                            targetBytes = extracted
-                        } else if (extracted.size <= MAX_SINGLE_CACHED_ENTRY_BYTES) {
-                            synchronized(compressedPageCache) {
-                                compressedPageCache.put(matchedIdx, extracted)
-                            }
-                        }
-                        foundCount++
-                        if (foundCount >= nameToIndex.size) break
-                    }
+        for ((idx, bytes) in extractedMap) {
+            if (idx != targetIndex && bytes.size <= MAX_SINGLE_CACHED_ENTRY_BYTES) {
+                synchronized(compressedPageCache) {
+                    compressedPageCache.put(idx, bytes)
                 }
             }
         }
-        return targetBytes ?: throw IOException("Impossibile estrarre la pagina #${targetIndex + 1} dall'archivio CBR")
+
+        return extractedMap[targetIndex]
+            ?: throw IOException("Impossibile estrarre la pagina #${targetIndex + 1} dall'archivio CBR/CB7")
     }
 
     private fun decodeBounds(bytes: ByteArray): PageDimensions {
@@ -394,7 +359,7 @@ class ComicReaderEngine(
         }
         dimensionsCache.clear()
         sortedZipEntries = emptyList()
-        sortedRarEntryNames = emptyList()
+        sortedLibArchivePaths = emptyList()
         backend = ArchiveBackend.NONE
         runCatching { zipFile?.close() }
         zipFile = null

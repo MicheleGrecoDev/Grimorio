@@ -13,6 +13,7 @@ import com.grimorio.core.database.migration.GrimorioMigrations
 import com.grimorio.core.metadata.ComicInfoXmlParser
 import com.grimorio.core.metadata.EpubOpfParser
 import com.grimorio.core.metadata.MetadataExtractor
+import com.grimorio.core.metadata.MobiAzw3Parser
 import com.grimorio.core.metadata.PdfMetadataExtractor
 import com.grimorio.core.metadata.SmartFilenameParser
 import com.grimorio.core.model.BookFormat
@@ -31,6 +32,7 @@ import com.grimorio.engine.api.ReaderEngineFactory
 import com.grimorio.engine.api.ReaderEngineProvider
 import com.grimorio.engine.comic.ComicReaderEngine
 import com.grimorio.engine.ebook.EpubReaderEngine
+import com.grimorio.engine.ebook.MobiAzw3ReaderEngine
 import com.grimorio.engine.pdf.PdfReaderEngine
 import com.grimorio.feature.reader.VolumeKeyNavigationController
 import kotlinx.coroutines.CoroutineScope
@@ -65,6 +67,7 @@ class AppContainer(context: Context) {
     val readingHistoryDao get() = database.readingHistoryDao()
     val seriesNoteDao get() = database.seriesNoteDao()
     val pinnedReferenceDao get() = database.pinnedReferenceDao()
+    val textHighlightDao get() = database.textHighlightDao()
     val backupDao get() = database.backupDao()
 
     private val preferencesDataStore: DataStore<Preferences> by lazy {
@@ -96,13 +99,20 @@ class AppContainer(context: Context) {
     val comicInfoXmlParser by lazy { ComicInfoXmlParser() }
     val pdfMetadataExtractor by lazy { PdfMetadataExtractor() }
     val epubOpfParser by lazy { EpubOpfParser() }
+    val mobiAzw3Parser by lazy { MobiAzw3Parser() }
     val metadataExtractor by lazy {
-        MetadataExtractor(smartFilenameParser, comicInfoXmlParser, pdfMetadataExtractor, epubOpfParser)
+        MetadataExtractor(
+            smartFilenameParser = smartFilenameParser,
+            comicInfoXmlParser = comicInfoXmlParser,
+            pdfMetadataExtractor = pdfMetadataExtractor,
+            epubOpfParser = epubOpfParser,
+            mobiAzw3Parser = mobiAzw3Parser,
+        )
     }
 
     val safFastScanner by lazy { SafFastScanner(appContext) }
     val partialFileHasher by lazy { PartialFileHasher() }
-    val coverCacheManager by lazy { CoverCacheManager(appContext, epubOpfParser) }
+    val coverCacheManager by lazy { CoverCacheManager(appContext, epubOpfParser, mobiAzw3Parser) }
 
     val differentialLibraryScanner: DifferentialLibraryScanner by lazy {
         DifferentialLibraryScanner(
@@ -139,7 +149,7 @@ class AppContainer(context: Context) {
 
     val readerEngineFactory: ReaderEngineFactory by lazy {
         val comicProvider = object : ReaderEngineProvider {
-            override val supportedFormats = setOf(BookFormat.CBZ, BookFormat.ZIP, BookFormat.CBR)
+            override val supportedFormats = setOf(BookFormat.CBZ, BookFormat.ZIP, BookFormat.CBR, BookFormat.CB7)
             override fun create(): ReaderEngine = ComicReaderEngine(appContext)
         }
         val pdfProvider = object : ReaderEngineProvider {
@@ -150,7 +160,11 @@ class AppContainer(context: Context) {
             override val supportedFormats = setOf(BookFormat.EPUB)
             override fun create(): ReaderEngine = EpubReaderEngine(appContext, epubOpfParser)
         }
-        DefaultReaderEngineFactory(setOf(comicProvider, pdfProvider, epubProvider))
+        val mobiProvider = object : ReaderEngineProvider {
+            override val supportedFormats = setOf(BookFormat.MOBI, BookFormat.AZW3)
+            override fun create(): ReaderEngine = MobiAzw3ReaderEngine(appContext, mobiAzw3Parser)
+        }
+        DefaultReaderEngineFactory(setOf(comicProvider, pdfProvider, epubProvider, mobiProvider))
     }
 
     val volumeKeyController by lazy { VolumeKeyNavigationController() }

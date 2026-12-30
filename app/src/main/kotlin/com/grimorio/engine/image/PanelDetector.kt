@@ -116,7 +116,7 @@ object PanelDetector {
                 sum += lum[y * w + x]; n++
             }
         }
-        return (sum / n).toInt()
+        return if (n > 0) (sum / n).toInt() else 255
     }
 }
 

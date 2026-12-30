@@ -9,9 +9,9 @@ import kotlin.math.roundToInt
 /**
  * Fast 100% offline margin auto-cropper for scanned Manga, Comics, and PDFs.
  *
- * Samples pixel luminance on a stride grid to locate uniform white or black page borders,
- * trims dead margins up to [MAX_CROP_PER_SIDE_FRACTION] per edge, and retains a comfortable
- * [BREATHING_PADDING_FRACTION] border so artwork and speech bubbles are never clipped.
+ * Uses a single bulk [Bitmap.getPixels] copy instead of thousands of per-pixel JNI `getPixel()` calls,
+ * trimming dead uniform white/black margins up to [MAX_CROP_PER_SIDE_FRACTION] per edge while keeping
+ * a safe [BREATHING_PADDING_FRACTION] padding around artwork and speech bubbles.
  */
 object MarginAutoCropper {
 
@@ -26,9 +26,12 @@ object MarginAutoCropper {
         val h = source.height
         if (w < 96 || h < 96) return source
 
+        val pixels = IntArray(w * h)
+        source.getPixels(pixels, 0, w, 0, 0, w, h)
+
         val stepX = max(1, w / 160)
         val stepY = max(1, h / 220)
-        val bgLum = estimateBorderLuminance(source, w, h, stepX, stepY)
+        val bgLum = estimateBorderLuminance(pixels, w, h, stepX, stepY)
         // Only trim near-white (>= 215) or near-black (<= 40) scanner margins
         if (bgLum in 41..214) return source
 
@@ -36,22 +39,22 @@ object MarginAutoCropper {
         val maxCropY = (h * MAX_CROP_PER_SIDE_FRACTION).roundToInt()
 
         var top = 0
-        while (top < maxCropY && isRowMargin(source, top, w, stepX, bgLum)) {
+        while (top < maxCropY && isRowMargin(pixels, top, w, stepX, bgLum)) {
             top += stepY
         }
 
         var bottom = h - 1
-        while (h - 1 - bottom < maxCropY && isRowMargin(source, bottom, w, stepX, bgLum)) {
+        while (h - 1 - bottom < maxCropY && isRowMargin(pixels, bottom, w, stepX, bgLum)) {
             bottom -= stepY
         }
 
         var left = 0
-        while (left < maxCropX && isColMargin(source, left, top, bottom, stepY, bgLum)) {
+        while (left < maxCropX && isColMargin(pixels, left, top, bottom, w, stepY, bgLum)) {
             left += stepX
         }
 
         var right = w - 1
-        while (w - 1 - right < maxCropX && isColMargin(source, right, top, bottom, stepY, bgLum)) {
+        while (w - 1 - right < maxCropX && isColMargin(pixels, right, top, bottom, w, stepY, bgLum)) {
             right -= stepX
         }
 
@@ -82,45 +85,48 @@ object MarginAutoCropper {
         }.getOrDefault(source)
     }
 
-    private fun estimateBorderLuminance(bmp: Bitmap, w: Int, h: Int, stepX: Int, stepY: Int): Int {
+    private fun estimateBorderLuminance(pixels: IntArray, w: Int, h: Int, stepX: Int, stepY: Int): Int {
         var sum = 0L
         var count = 0
+        val bottomRowOff = (h - 1) * w
         var x = 0
         while (x < w) {
-            sum += pixelLum(bmp.getPixel(x, 0))
-            sum += pixelLum(bmp.getPixel(x, h - 1))
+            sum += pixelLum(pixels[x])
+            sum += pixelLum(pixels[bottomRowOff + x])
             count += 2
             x += stepX * 2
         }
         var y = 0
         while (y < h) {
-            sum += pixelLum(bmp.getPixel(0, y))
-            sum += pixelLum(bmp.getPixel(w - 1, y))
+            val rowOff = y * w
+            sum += pixelLum(pixels[rowOff])
+            sum += pixelLum(pixels[rowOff + w - 1])
             count += 2
             y += stepY * 2
         }
         return if (count > 0) (sum / count).toInt() else 128
     }
 
-    private fun isRowMargin(bmp: Bitmap, y: Int, w: Int, stepX: Int, bgLum: Int): Boolean {
+    private fun isRowMargin(pixels: IntArray, y: Int, w: Int, stepX: Int, bgLum: Int): Boolean {
         var nonBg = 0
         var samples = 0
+        val rowOff = y * w
         var x = 0
         while (x < w) {
             samples++
-            if (abs(pixelLum(bmp.getPixel(x, y)) - bgLum) > LUM_TOLERANCE) nonBg++
+            if (abs(pixelLum(pixels[rowOff + x]) - bgLum) > LUM_TOLERANCE) nonBg++
             x += stepX
         }
         return samples > 0 && nonBg <= samples * NOISE_ALLOWANCE
     }
 
-    private fun isColMargin(bmp: Bitmap, x: Int, y0: Int, y1: Int, stepY: Int, bgLum: Int): Boolean {
+    private fun isColMargin(pixels: IntArray, x: Int, y0: Int, y1: Int, w: Int, stepY: Int, bgLum: Int): Boolean {
         var nonBg = 0
         var samples = 0
         var y = y0
         while (y <= y1) {
             samples++
-            if (abs(pixelLum(bmp.getPixel(x, y)) - bgLum) > LUM_TOLERANCE) nonBg++
+            if (abs(pixelLum(pixels[y * w + x]) - bgLum) > LUM_TOLERANCE) nonBg++
             y += stepY
         }
         return samples > 0 && nonBg <= samples * NOISE_ALLOWANCE

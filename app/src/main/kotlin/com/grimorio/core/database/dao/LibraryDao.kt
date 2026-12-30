@@ -43,6 +43,10 @@ interface LibraryDao {
     @Query("SELECT * FROM library_items WHERE id = :id LIMIT 1")
     suspend fun getItemWithProgressById(id: Long): LibraryItemWithProgressRelation?
 
+    @Transaction
+    @Query("SELECT * FROM library_items WHERE folder_path = :folderPath AND has_error = 0")
+    suspend fun getItemsWithProgressInFolder(folderPath: String): List<LibraryItemWithProgressRelation>
+
     @Query("SELECT * FROM library_items WHERE id = :id LIMIT 1")
     suspend fun getItemById(id: Long): LibraryItemEntity?
 

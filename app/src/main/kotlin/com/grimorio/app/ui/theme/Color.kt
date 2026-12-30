@@ -28,9 +28,8 @@ val GrimorioComicsRoseLavenderLight = Color(0xFFF6E8F6)
 /** Cerchi TopBar (40.dp) e pillole secondarie (#EFE8FA). */
 val GrimorioTopBarCircleLight = Color(0xFFEFE8FA)
 
-/** Primario viola vibrante per CTA, pillole attive e progress bar (#6B3FD1 / #673AB7). */
+/** Primario viola vibrante per CTA, pillole attive e progress bar (#6B3FD1). */
 val GrimorioPrimaryPurple = Color(0xFF6B3FD1)
-val GrimorioPrimaryDeepPurple = Color(0xFF673AB7)
 
 /** Card Hero "In lettura" (Dark Accent #2E1A5E) e miniatura copertina (#4A3480). */
 val GrimorioHeroIndigo = Color(0xFF2E1A5E)

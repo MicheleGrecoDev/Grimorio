@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
                         AppStartupState.Loading -> Box(modifier = Modifier.fillMaxSize())
                         is AppStartupState.Ready -> {
                             GrimorioNavHost(
-                                startOnLibrary = state.hasConfiguredLibrary,
+                                startOnLibrary = state.startOnLibrary,
                                 pendingExternalDocument = externalDocument,
                                 onConsumeExternalDocument = { requestId ->
                                     if (pendingExternalDocument.value?.requestId == requestId) {

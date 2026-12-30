@@ -161,6 +161,13 @@ fun NextGenReaderSection(
     )
 
     ToggleRow(
+        title = "Sfalsa copertina",
+        subtitle = "Mantiene la Pagina 1 singola in doppia pagina (orizzontale/tablet) così le tavole 2-3, 4-5 combaciano",
+        checked = userPrefs.offsetCoverPage,
+        onChange = { v -> onPrefsChange { it.copy(offsetCoverPage = v) } },
+    )
+
+    ToggleRow(
         title = "Adatta tavole doppie",
         subtitle = "Mostra automaticamente a pagina intera le tavole panoramiche più larghe che alte",
         checked = userPrefs.autoFitDoubleSpreads,

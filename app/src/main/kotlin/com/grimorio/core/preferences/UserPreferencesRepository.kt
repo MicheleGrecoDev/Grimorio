@@ -64,7 +64,6 @@ class UserPreferencesRepository(
         val amoledBlack = booleanPreferencesKey("amoled_black")
         val useDynamicColor = booleanPreferencesKey("use_dynamic_color")
         val palette = stringPreferencesKey("palette")
-        val dynamicCoverColors = booleanPreferencesKey("dynamic_cover_colors")
         val animationStyle = stringPreferencesKey("animation_style")
         val homeCardDensity = stringPreferencesKey("home_card_density")
         val showHomeFormatBadges = booleanPreferencesKey("show_home_format_badges")
@@ -86,7 +85,7 @@ class UserPreferencesRepository(
         val smartPanelView = booleanPreferencesKey("smart_panel_view")
         val tapZonePreset = stringPreferencesKey("tap_zone_preset")
         val autoFitDoubleSpreads = booleanPreferencesKey("auto_fit_double_spreads")
-        val shakeToSurprise = booleanPreferencesKey("shake_to_surprise")
+        val offsetCoverPage = booleanPreferencesKey("offset_cover_page")
         val readerPageTurnDepth = booleanPreferencesKey("reader_page_turn_depth")
         val volumeKeysNavigation = booleanPreferencesKey("volume_keys_navigation")
         val invertVolumeKeys = booleanPreferencesKey("invert_volume_keys")
@@ -97,6 +96,7 @@ class UserPreferencesRepository(
         val rootFolderUri = stringPreferencesKey("root_folder_uri")
         val homeClickBehavior = stringPreferencesKey("home_click_behavior")
         val autoScanOnStartup = booleanPreferencesKey("auto_scan_on_startup")
+        val hasCompletedOnboarding = booleanPreferencesKey("has_completed_onboarding")
     }
 
     private fun Preferences.toUserPreferences(): UserPreferences {
@@ -106,43 +106,45 @@ class UserPreferencesRepository(
             enumValues<AnimationStyle>().firstOrNull { it.name == raw }
         } ?: if (legacyReduce) AnimationStyle.REDUCED else d.animationStyle
 
-        return UserPreferences(
-            themeMode = this[Keys.themeMode].toEnum(d.themeMode),
-            amoledBlack = this[Keys.amoledBlack] ?: d.amoledBlack,
-            useDynamicColor = this[Keys.useDynamicColor] ?: d.useDynamicColor,
-            palette = this[Keys.palette].toEnum(d.palette),
-            dynamicCoverColors = this[Keys.dynamicCoverColors] ?: d.dynamicCoverColors,
-            animationStyle = resolvedAnimStyle,
-            homeCardDensity = this[Keys.homeCardDensity].toEnum(d.homeCardDensity),
-            showHomeFormatBadges = this[Keys.showHomeFormatBadges] ?: d.showHomeFormatBadges,
-            showHomeProgressBars = this[Keys.showHomeProgressBars] ?: d.showHomeProgressBars,
-            uiTextScale = this[Keys.uiTextScale].toEnum(d.uiTextScale),
-            accessibleFont = this[Keys.accessibleFont] ?: d.accessibleFont,
-            highContrast = this[Keys.highContrast] ?: d.highContrast,
-            reduceMotion = legacyReduce || resolvedAnimStyle == AnimationStyle.REDUCED,
-            autoFullScreenReader = this[Keys.autoFullScreenReader] ?: d.autoFullScreenReader,
-            customReaderBrightnessEnabled = this[Keys.customReaderBrightnessEnabled] ?: d.customReaderBrightnessEnabled,
-            customReaderBrightness = (this[Keys.customReaderBrightness] ?: d.customReaderBrightness).coerceIn(0.05f, 1f),
-            nightDimmerEnabled = this[Keys.nightDimmerEnabled] ?: d.nightDimmerEnabled,
-            nightDimmerLevel = (this[Keys.nightDimmerLevel] ?: d.nightDimmerLevel).coerceIn(0f, 1f),
-            readerGrayscale = this[Keys.readerGrayscale] ?: d.readerGrayscale,
-            smartDarkManga = this[Keys.smartDarkManga] ?: d.smartDarkManga,
-            paperTint = this[Keys.paperTint].toEnum(d.paperTint),
-            paperTintIntensity = (this[Keys.paperTintIntensity] ?: d.paperTintIntensity).coerceIn(0f, 1f),
-            smartPanelView = this[Keys.smartPanelView] ?: d.smartPanelView,
-            tapZonePreset = this[Keys.tapZonePreset].toEnum(d.tapZonePreset),
-            autoFitDoubleSpreads = this[Keys.autoFitDoubleSpreads] ?: d.autoFitDoubleSpreads,
-            shakeToSurprise = this[Keys.shakeToSurprise] ?: d.shakeToSurprise,
-            readerPageTurnDepth = this[Keys.readerPageTurnDepth] ?: d.readerPageTurnDepth,
-            volumeKeysNavigation = this[Keys.volumeKeysNavigation] ?: d.volumeKeysNavigation,
-            invertVolumeKeys = this[Keys.invertVolumeKeys] ?: d.invertVolumeKeys,
-            keepScreenOn = this[Keys.keepScreenOn] ?: d.keepScreenOn,
-            readerHapticFeedback = this[Keys.readerHapticFeedback] ?: d.readerHapticFeedback,
-            confirmExitReader = this[Keys.confirmExitReader] ?: d.confirmExitReader,
-            rootFolderUri = this[Keys.rootFolderUri]?.takeIf { it.isNotBlank() },
-            homeClickBehavior = this[Keys.homeClickBehavior].toEnum(d.homeClickBehavior),
-            autoScanOnStartup = this[Keys.autoScanOnStartup] ?: d.autoScanOnStartup,
-        )
+            val cleanRoot = this[Keys.rootFolderUri]?.takeIf { it.isNotBlank() }
+            val resolvedOnboardingDone = this[Keys.hasCompletedOnboarding] ?: (cleanRoot != null)
+            return UserPreferences(
+                themeMode = this[Keys.themeMode].toEnum(d.themeMode),
+                amoledBlack = this[Keys.amoledBlack] ?: d.amoledBlack,
+                useDynamicColor = this[Keys.useDynamicColor] ?: d.useDynamicColor,
+                palette = this[Keys.palette].toEnum(d.palette),
+                animationStyle = resolvedAnimStyle,
+                homeCardDensity = this[Keys.homeCardDensity].toEnum(d.homeCardDensity),
+                showHomeFormatBadges = this[Keys.showHomeFormatBadges] ?: d.showHomeFormatBadges,
+                showHomeProgressBars = this[Keys.showHomeProgressBars] ?: d.showHomeProgressBars,
+                uiTextScale = this[Keys.uiTextScale].toEnum(d.uiTextScale),
+                accessibleFont = this[Keys.accessibleFont] ?: d.accessibleFont,
+                highContrast = this[Keys.highContrast] ?: d.highContrast,
+                reduceMotion = legacyReduce || resolvedAnimStyle == AnimationStyle.REDUCED,
+                autoFullScreenReader = this[Keys.autoFullScreenReader] ?: d.autoFullScreenReader,
+                customReaderBrightnessEnabled = this[Keys.customReaderBrightnessEnabled] ?: d.customReaderBrightnessEnabled,
+                customReaderBrightness = (this[Keys.customReaderBrightness] ?: d.customReaderBrightness).coerceIn(0.05f, 1f),
+                nightDimmerEnabled = this[Keys.nightDimmerEnabled] ?: d.nightDimmerEnabled,
+                nightDimmerLevel = (this[Keys.nightDimmerLevel] ?: d.nightDimmerLevel).coerceIn(0f, 1f),
+                readerGrayscale = this[Keys.readerGrayscale] ?: d.readerGrayscale,
+                smartDarkManga = this[Keys.smartDarkManga] ?: d.smartDarkManga,
+                paperTint = this[Keys.paperTint].toEnum(d.paperTint),
+                paperTintIntensity = (this[Keys.paperTintIntensity] ?: d.paperTintIntensity).coerceIn(0f, 1f),
+                smartPanelView = this[Keys.smartPanelView] ?: d.smartPanelView,
+                tapZonePreset = this[Keys.tapZonePreset].toEnum(d.tapZonePreset),
+                autoFitDoubleSpreads = this[Keys.autoFitDoubleSpreads] ?: d.autoFitDoubleSpreads,
+                offsetCoverPage = this[Keys.offsetCoverPage] ?: d.offsetCoverPage,
+                readerPageTurnDepth = this[Keys.readerPageTurnDepth] ?: d.readerPageTurnDepth,
+                volumeKeysNavigation = this[Keys.volumeKeysNavigation] ?: d.volumeKeysNavigation,
+                invertVolumeKeys = this[Keys.invertVolumeKeys] ?: d.invertVolumeKeys,
+                keepScreenOn = this[Keys.keepScreenOn] ?: d.keepScreenOn,
+                readerHapticFeedback = this[Keys.readerHapticFeedback] ?: d.readerHapticFeedback,
+                confirmExitReader = this[Keys.confirmExitReader] ?: d.confirmExitReader,
+                rootFolderUri = cleanRoot,
+                homeClickBehavior = this[Keys.homeClickBehavior].toEnum(d.homeClickBehavior),
+                autoScanOnStartup = this[Keys.autoScanOnStartup] ?: d.autoScanOnStartup,
+                hasCompletedOnboarding = resolvedOnboardingDone,
+            )
     }
 
     private fun MutablePreferences.write(p: UserPreferences) {
@@ -150,7 +152,6 @@ class UserPreferencesRepository(
         this[Keys.amoledBlack] = p.amoledBlack
         this[Keys.useDynamicColor] = p.useDynamicColor
         this[Keys.palette] = p.palette.name
-        this[Keys.dynamicCoverColors] = p.dynamicCoverColors
         this[Keys.animationStyle] = p.animationStyle.name
         this[Keys.homeCardDensity] = p.homeCardDensity.name
         this[Keys.showHomeFormatBadges] = p.showHomeFormatBadges
@@ -171,7 +172,7 @@ class UserPreferencesRepository(
         this[Keys.smartPanelView] = p.smartPanelView
         this[Keys.tapZonePreset] = p.tapZonePreset.name
         this[Keys.autoFitDoubleSpreads] = p.autoFitDoubleSpreads
-        this[Keys.shakeToSurprise] = p.shakeToSurprise
+        this[Keys.offsetCoverPage] = p.offsetCoverPage
         this[Keys.readerPageTurnDepth] = p.readerPageTurnDepth
         this[Keys.volumeKeysNavigation] = p.volumeKeysNavigation
         this[Keys.invertVolumeKeys] = p.invertVolumeKeys
@@ -180,6 +181,7 @@ class UserPreferencesRepository(
         this[Keys.confirmExitReader] = p.confirmExitReader
         this[Keys.homeClickBehavior] = p.homeClickBehavior.name
         this[Keys.autoScanOnStartup] = p.autoScanOnStartup
+        this[Keys.hasCompletedOnboarding] = p.hasCompletedOnboarding
         val cleanRoot = p.rootFolderUri?.trim()?.takeIf { it.isNotEmpty() }
         if (cleanRoot != null) {
             this[Keys.rootFolderUri] = cleanRoot

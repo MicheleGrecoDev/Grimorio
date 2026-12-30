@@ -12,6 +12,7 @@ import com.grimorio.core.database.entity.ReaderSettingsOverrideEntity
 import com.grimorio.core.database.entity.ReadingHistoryEntity
 import com.grimorio.core.database.entity.ReadingProgressEntity
 import com.grimorio.core.database.entity.SeriesNoteEntity
+import com.grimorio.core.database.entity.TextHighlightEntity
 
 /**
  * Bulk export & idempotent restore queries spanning the active Grimorio Room tables.
@@ -39,6 +40,9 @@ interface BackupDao {
 
     @Query("SELECT * FROM pinned_references ORDER BY id ASC")
     suspend fun getAllPinnedReferences(): List<PinnedReferenceEntity>
+
+    @Query("SELECT * FROM text_highlights ORDER BY id ASC")
+    suspend fun getAllTextHighlights(): List<TextHighlightEntity>
 
     // ---- Restore Helpers ----
 
@@ -71,4 +75,10 @@ interface BackupDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPinnedReference(entity: PinnedReferenceEntity): Long
+
+    @Query("SELECT COUNT(*) FROM text_highlights WHERE item_id = :itemId AND page_index = :pageIndex AND start_offset = :startOffset AND end_offset = :endOffset")
+    suspend fun countTextHighlight(itemId: Long, pageIndex: Int, startOffset: Int, endOffset: Int): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTextHighlight(entity: TextHighlightEntity): Long
 }

@@ -9,21 +9,18 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.system.Os
-import android.system.OsConstants
-import com.github.junrar.Archive
-import com.github.junrar.rarfile.FileHeader
 import com.grimorio.core.metadata.EpubOpfParser
+import com.grimorio.core.metadata.MobiAzw3Parser
 import com.grimorio.core.model.BookFormat
 import com.grimorio.core.model.util.NaturalSortComparator
 import com.grimorio.core.model.util.asNonClosingChannel
 import com.grimorio.core.model.util.isArchiveImageEntry
 import com.grimorio.core.storage.saf.PfdSeekableByteChannel
+import com.grimorio.engine.comic.LibArchiveSafReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipFile
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
@@ -43,6 +40,7 @@ data class CoverAndPagesResult(
 class CoverCacheManager(
     private val context: Context,
     private val epubOpfParser: EpubOpfParser = EpubOpfParser(),
+    private val mobiAzw3Parser: MobiAzw3Parser = MobiAzw3Parser(),
 ) {
     private val coversDir: File by lazy {
         File(context.filesDir, COVERS_DIR_NAME).apply { mkdirs() }
@@ -111,9 +109,10 @@ class CoverCacheManager(
         val decodedPair: Pair<Bitmap?, Int?> = runCatching {
             when (format) {
                 BookFormat.CBZ, BookFormat.ZIP -> decodeFirstArchiveImage(pfd)
-                BookFormat.CBR -> decodeFirstCbrImage(pfd)
+                BookFormat.CBR, BookFormat.CB7 -> decodeFirstLibArchiveOrZipImage(pfd)
                 BookFormat.PDF -> renderPdfFirstPage(pfd)
                 BookFormat.EPUB -> decodeEpubCover(pfd) to null
+                BookFormat.MOBI, BookFormat.AZW3 -> decodeMobiAzw3Cover(pfd) to null
             }
         }.getOrDefault(null to null)
 
@@ -144,11 +143,15 @@ class CoverCacheManager(
         BookFormat.PDF -> ParcelFileDescriptor.dup(pfd.fileDescriptor).use { dup ->
             PdfRenderer(dup).use { it.pageCount.takeIf { c -> c > 0 } }
         }
-        BookFormat.CBR -> {
+        BookFormat.CBR, BookFormat.CB7 -> {
             val channel = PfdSeekableByteChannel(pfd, closePfdOnClose = false)
-            if (isZipMagic(channel)) countZipImageEntries(pfd) else countRarImageEntries(pfd)
+            if (isZipMagic(channel)) {
+                countZipImageEntries(pfd)
+            } else {
+                runCatching { LibArchiveSafReader.listSortedImagePaths(pfd).size.takeIf { it > 0 } }.getOrNull()
+            }
         }
-        BookFormat.EPUB -> null
+        BookFormat.EPUB, BookFormat.MOBI, BookFormat.AZW3 -> null
     }
 
     suspend fun saveCustomCoverFromUri(
@@ -233,6 +236,12 @@ class CoverCacheManager(
         return decodeDownsampledBitmap(coverBytes)
     }
 
+    private fun decodeMobiAzw3Cover(pfd: ParcelFileDescriptor): Bitmap? {
+        val rawChannel = PfdSeekableByteChannel(pfd, closePfdOnClose = false)
+        val coverBytes = mobiAzw3Parser.extractCoverBytes(rawChannel) ?: return null
+        return decodeDownsampledBitmap(coverBytes)
+    }
+
     private fun folderCoverTargetFile(folderPath: String): File {
         val normalized = folderPath.trim('/').lowercase()
         val digest = MessageDigest.getInstance("SHA-256")
@@ -288,45 +297,15 @@ class CoverCacheManager(
             }
     }
 
-    private fun decodeFirstCbrImage(pfd: ParcelFileDescriptor): Pair<Bitmap?, Int?> {
+    private fun decodeFirstLibArchiveOrZipImage(pfd: ParcelFileDescriptor): Pair<Bitmap?, Int?> {
         val rawChannel = PfdSeekableByteChannel(pfd, closePfdOnClose = false)
         if (isZipMagic(rawChannel)) {
-            return decodeFirstArchiveImage(pfd)
+            runCatching { decodeFirstArchiveImage(pfd) }.getOrNull()?.let { if (it.first != null) return it }
         }
-        return ParcelFileDescriptor.dup(pfd.fileDescriptor).use { dupPfd ->
-            runCatching { Os.lseek(dupPfd.fileDescriptor, 0L, OsConstants.SEEK_SET) }
-            ParcelFileDescriptor.AutoCloseInputStream(dupPfd).use { inputStream ->
-                Archive(inputStream).use { archive ->
-                    val headers = archive.fileHeaders
-                        .filter { !it.isDirectory && isArchiveImageEntry(it.fileName.replace('\\', '/')) }
-                        .sortedWith { a, b ->
-                            NaturalSortComparator.compare(
-                                a.fileName.replace('\\', '/'),
-                                b.fileName.replace('\\', '/'),
-                            )
-                        }
-                    if (headers.isEmpty()) return@use null to null
-                    val firstHeader: FileHeader = headers.first()
-                    val baos = ByteArrayOutputStream()
-                    archive.extractFile(firstHeader, baos)
-                    decodeDownsampledBitmap(baos.toByteArray()) to headers.size
-                }
-            }
-        }
+        val (firstBytes, count) = LibArchiveSafReader.extractFirstSortedImageAndCount(pfd)
+        val bmp = firstBytes?.let(::decodeDownsampledBitmap)
+        return bmp to count
     }
-
-    private fun countRarImageEntries(pfd: ParcelFileDescriptor): Int? = runCatching {
-        ParcelFileDescriptor.dup(pfd.fileDescriptor).use { dupPfd ->
-            runCatching { Os.lseek(dupPfd.fileDescriptor, 0L, OsConstants.SEEK_SET) }
-            ParcelFileDescriptor.AutoCloseInputStream(dupPfd).use { inputStream ->
-                Archive(inputStream).use { archive ->
-                    archive.fileHeaders
-                        .count { !it.isDirectory && isArchiveImageEntry(it.fileName.replace('\\', '/')) }
-                        .takeIf { it > 0 }
-                }
-            }
-        }
-    }.getOrNull()
 
     private fun isZipMagic(channel: PfdSeekableByteChannel): Boolean {
         val buf = ByteBuffer.allocate(4)

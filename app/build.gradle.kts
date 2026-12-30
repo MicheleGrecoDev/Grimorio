@@ -17,8 +17,8 @@ android {
         applicationId = "com.grimorio.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 9
-        versionName = "1.3.0"
+        versionCode = 10
+        versionName = "1.4.0"
     }
 
     signingConfigs {
@@ -125,14 +125,13 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.datastore.preferences)
 
-    // Coil 3 (100% Offline Local Decoders Only) & Palette
+    // Coil 3 (100% Offline Local Decoders Only)
     implementation(libs.coil.core)
     implementation(libs.coil.compose)
-    implementation(libs.androidx.palette.ktx)
 
-    // Archive Engines (CBZ/ZIP/EPUB/CBR)
+    // Archive Engines (CBZ/ZIP/EPUB/CBR/CB7 via Commons Compress + native libarchive JNI)
     implementation(libs.apache.commons.compress)
-    implementation(libs.junrar)
+    implementation(libs.libarchive.android)
 
     testImplementation(libs.junit4)
 }

@@ -12,11 +12,14 @@ import com.grimorio.core.database.dao.PinnedReferenceDao
 import com.grimorio.core.database.dao.ReaderSettingsOverrideDao
 import com.grimorio.core.database.dao.ReadingHistoryDao
 import com.grimorio.core.database.dao.ReadingProgressDao
+import com.grimorio.core.database.dao.TextHighlightDao
 import com.grimorio.core.database.entity.PinnedReferenceEntity
 import com.grimorio.core.database.entity.ReaderSettingsOverrideEntity
 import com.grimorio.core.database.entity.ReadingHistoryEntity
 import com.grimorio.core.database.entity.ReadingProgressEntity
+import com.grimorio.core.database.entity.TextHighlightEntity
 import com.grimorio.core.database.mapper.toDomain
+import com.grimorio.core.metadata.MobiAzw3Parser
 import com.grimorio.core.metadata.SmartFilenameParser
 import com.grimorio.core.model.BookFormat
 import com.grimorio.core.model.LibraryItem
@@ -25,6 +28,7 @@ import com.grimorio.core.model.ReaderScaleType
 import com.grimorio.core.model.ReadingDirection
 import com.grimorio.core.model.ReadingProgress
 import com.grimorio.core.model.ReadingStatus
+import com.grimorio.core.model.util.NextVolumeResolver
 import com.grimorio.core.storage.cover.CoverCacheManager
 import com.grimorio.core.storage.saf.SeekableSafDescriptor
 import com.grimorio.engine.api.ReaderEngine
@@ -69,6 +73,8 @@ data class ReaderUiState(
     val isExternalDocument: Boolean = false,
     val snackbarMessage: String? = null,
     val pinnedReferences: List<PinnedReferenceEntity> = emptyList(),
+    val highlights: List<TextHighlightEntity> = emptyList(),
+    val nextVolume: LibraryItem? = null,
 ) {
     val isCurrentPageBookmarked: Boolean
         get() = currentPage in bookmarkedPages
@@ -83,6 +89,7 @@ class ReaderViewModel(
     private val bookmarkDao: BookmarkDao,
     private val readingHistoryDao: ReadingHistoryDao,
     private val pinnedReferenceDao: PinnedReferenceDao,
+    private val textHighlightDao: TextHighlightDao,
     private val coverCacheManager: CoverCacheManager,
     private val engineFactory: ReaderEngineFactory,
     val volumeKeyController: VolumeKeyNavigationController,
@@ -93,6 +100,16 @@ class ReaderViewModel(
 
     private val _uiState = MutableStateFlow(ReaderUiState())
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
+
+    val ttsController = ReaderTtsController(
+        appContext = appContext,
+        scope = viewModelScope,
+        engineProvider = { _uiState.value.engine },
+        currentPageProvider = { _uiState.value.currentPage },
+        totalPagesProvider = { _uiState.value.totalPages },
+        onAdvanceReaderPage = { nextPage -> onPageChanged(nextPage, fromTts = true) },
+        onFeedbackMessage = { msg -> _uiState.update { it.copy(snackbarMessage = msg) } },
+    )
 
     private val pageSaveSignal = MutableStateFlow<Pair<Int, Int>?>(null)
 
@@ -145,12 +162,15 @@ class ReaderViewModel(
         lastInitialPageOverride = 0
 
         observersJob?.cancel()
+        ttsController.stop()
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isLoading = true,
                     errorMessage = null,
                     isExternalDocument = true,
+                    nextVolume = null,
+                    highlights = emptyList(),
                 )
             }
 
@@ -169,7 +189,7 @@ class ReaderViewModel(
                     it.copy(
                         isLoading = false,
                         isExternalDocument = true,
-                        errorMessage = "Formato file non supportato. Grimorio apre file CBZ, CBR, ZIP, PDF ed EPUB.",
+                        errorMessage = "Formato file non supportato. Grimorio apre file CBZ, CBR, CB7, ZIP, PDF, EPUB, MOBI e AZW3.",
                     )
                 }
                 return@launch
@@ -248,6 +268,8 @@ class ReaderViewModel(
                     readingDirection = syntheticItem.category.defaultReadingDirection(),
                     bookmarkedPages = emptySet(),
                     pinnedReferences = emptyList(),
+                    highlights = emptyList(),
+                    nextVolume = null,
                     isFolderLevelOverride = false,
                 )
             }
@@ -317,7 +339,7 @@ class ReaderViewModel(
 
     private fun sniffFormatFromMagicBytes(uri: Uri): BookFormat? = runCatching {
         SeekableSafDescriptor.open(appContext, uri).use { saf ->
-            val header = ByteArray(8)
+            val header = ByteArray(68)
             val bytesRead = android.os.ParcelFileDescriptor.dup(saf.pfd.fileDescriptor).use { dup ->
                 runCatching { android.system.Os.lseek(dup.fileDescriptor, 0L, android.system.OsConstants.SEEK_SET) }
                 android.os.ParcelFileDescriptor.AutoCloseInputStream(dup).use { it.read(header) }
@@ -331,13 +353,27 @@ class ReaderViewModel(
                 return@use BookFormat.PDF
             }
 
-            // Rar!\x1A\x07
+            // Rar!\x1A\x07 (both RAR4 and RAR5)
             if (bytesRead >= 6 &&
                 header[0] == 0x52.toByte() && header[1] == 0x61.toByte() &&
                 header[2] == 0x72.toByte() && header[3] == 0x21.toByte() &&
                 header[4] == 0x1A.toByte() && header[5] == 0x07.toByte()
             ) {
                 return@use BookFormat.CBR
+            }
+
+            // 7z\xBC\xAF\x27\x1C (7-Zip / CB7)
+            if (bytesRead >= 6 &&
+                header[0] == 0x37.toByte() && header[1] == 0x7A.toByte() &&
+                header[2] == 0xBC.toByte() && header[3] == 0xAF.toByte() &&
+                header[4] == 0x27.toByte() && header[5] == 0x1C.toByte()
+            ) {
+                return@use BookFormat.CB7
+            }
+
+            // PalmDB MOBI / AZW3 ("BOOKMOBI" or "TEXtREAd" at offset 60..67)
+            if (bytesRead >= 68 && MobiAzw3Parser.hasMobiMagic(header)) {
+                return@use BookFormat.MOBI
             }
 
             // PK\x03\x04 (ZIP -> distinguish EPUB vs CBZ)
@@ -382,8 +418,17 @@ class ReaderViewModel(
         lastInitialPageOverride = initialPageOverride
 
         observersJob?.cancel()
+        ttsController.stop()
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null, isExternalDocument = false) }
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    errorMessage = null,
+                    isExternalDocument = false,
+                    nextVolume = null,
+                    highlights = emptyList(),
+                )
+            }
 
             val relation = withContext(Dispatchers.IO) {
                 libraryDao.getItemWithProgressById(itemId)
@@ -455,6 +500,14 @@ class ReaderViewModel(
             }
             val startPage = (initialPageOverride ?: savedPage).coerceIn(0, totalPages - 1)
 
+            val resolvedNextVolume = withContext(Dispatchers.IO) {
+                runCatching {
+                    val siblings = libraryDao.getItemsWithProgressInFolder(domainItem.folderPath)
+                        .map { it.toDomain() }
+                    NextVolumeResolver.resolveNextVolume(current = domainItem, folderSiblings = siblings)
+                }.getOrNull()
+            }
+
             _uiState.update {
                 it.copy(
                     isLoading = false,
@@ -464,6 +517,7 @@ class ReaderViewModel(
                     currentPage = startPage,
                     totalPages = totalPages,
                     readingDirection = domainItem.category.defaultReadingDirection(),
+                    nextVolume = resolvedNextVolume,
                 )
             }
 
@@ -488,6 +542,12 @@ class ReaderViewModel(
             launch {
                 bookmarkDao.observeBookmarkedPageIndices(item.id).collectLatest { indices ->
                     _uiState.update { it.copy(bookmarkedPages = indices.toSet()) }
+                }
+            }
+
+            launch {
+                textHighlightDao.observeHighlightsForItem(item.id).collectLatest { savedHighlights ->
+                    _uiState.update { it.copy(highlights = savedHighlights) }
                 }
             }
 
@@ -524,13 +584,17 @@ class ReaderViewModel(
         }
     }
 
-    fun onPageChanged(newPage: Int) {
+    fun onPageChanged(newPage: Int, fromTts: Boolean = false) {
         val state = _uiState.value
         val total = state.totalPages
         if (total <= 0) return
         val clamped = newPage.coerceIn(0, total - 1)
-        if (state.currentPage != clamped) {
+        val changed = state.currentPage != clamped
+        if (changed) {
             _uiState.update { it.copy(currentPage = clamped) }
+            if (!fromTts) {
+                ttsController.onUserTurnedPageManually(clamped)
+            }
         }
         if (state.isExternalDocument || activeItemId == null) return
         pageSaveSignal.value = clamped to total
@@ -613,6 +677,53 @@ class ReaderViewModel(
         val item = _uiState.value.item ?: return
         if (item.id <= 0L) return
         viewModelScope.launch { pinnedReferenceDao.unpin(item.id, pageIndex) }
+    }
+
+    fun saveTextHighlight(
+        pageIndex: Int,
+        selectedText: String,
+        startOffset: Int,
+        endOffset: Int,
+    ) {
+        val state = _uiState.value
+        val trimmed = selectedText.trim()
+        if (trimmed.isEmpty()) return
+        if (state.isExternalDocument) {
+            _uiState.update { it.copy(snackbarMessage = "Aggiungi il file alla libreria per salvare evidenziazioni permanenti") }
+            return
+        }
+        val item = state.item ?: return
+        if (item.id <= 0L) return
+
+        viewModelScope.launch {
+            textHighlightDao.insertHighlight(
+                TextHighlightEntity(
+                    itemId = item.id,
+                    pageIndex = pageIndex,
+                    selectedText = selectedText,
+                    startOffset = startOffset,
+                    endOffset = endOffset,
+                    createdAt = System.currentTimeMillis(),
+                ),
+            )
+            _uiState.update { it.copy(snackbarMessage = "Testo evidenziato a pagina ${pageIndex + 1}") }
+        }
+    }
+
+    fun deleteTextHighlight(highlightId: Long) {
+        if (_uiState.value.isExternalDocument) return
+        viewModelScope.launch {
+            textHighlightDao.deleteHighlightById(highlightId)
+            _uiState.update { it.copy(snackbarMessage = "Evidenziazione rimossa") }
+        }
+    }
+
+    fun showFeedbackMessage(message: String) {
+        _uiState.update { it.copy(snackbarMessage = message) }
+    }
+
+    fun releaseTts() {
+        ttsController.shutdown()
     }
 
     fun toggleHudVisibility() {
@@ -794,6 +905,7 @@ class ReaderViewModel(
     }
 
     override fun onCleared() {
+        ttsController.shutdown()
         flushProgressImmediately()
         val engineToClose = activeEngine
         activeEngine = null

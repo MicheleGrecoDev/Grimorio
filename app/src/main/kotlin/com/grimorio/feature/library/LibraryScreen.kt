@@ -12,11 +12,9 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -53,10 +51,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -112,7 +108,6 @@ import com.grimorio.app.ui.theme.GrimorioTheme
 import com.grimorio.app.ui.theme.LocalReduceMotion
 import com.grimorio.app.ui.theme.LocalUserPreferences
 import com.grimorio.app.ui.theme.elasticPressScale
-import com.grimorio.app.ui.theme.enchantedGrimorioBorder
 import com.grimorio.app.ui.theme.rememberBoundsTransform
 import com.grimorio.app.ui.theme.staggeredEntry
 import com.grimorio.core.model.BookCategory
@@ -122,9 +117,6 @@ import com.grimorio.core.model.ReadingStatus
 import com.grimorio.core.model.util.NaturalSortComparator
 import com.grimorio.core.preferences.HomeCardDensity
 import com.grimorio.core.preferences.HomeClickBehavior
-import com.grimorio.feature.settings.SettingsViewModel
-import com.grimorio.feature.settings.UpdateReleaseBottomSheet
-import com.grimorio.feature.settings.UpdaterUiState
 import java.io.File
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -145,22 +137,14 @@ fun LibraryRoute(
         LibraryViewModel(
             libraryDao = container.libraryDao,
             syncScheduler = container.syncScheduler,
-            coverCacheManager = container.coverCacheManager,
-        )
-    }
-    val updaterViewModel: SettingsViewModel = viewModel(key = "home_updater_vm") {
-        SettingsViewModel(
-            repository = container.userPreferencesRepository,
             libraryPreferencesRepository = container.preferencesRepository,
-            updaterRepository = container.gitHubUpdaterRepository,
-            localBackupManager = container.localBackupManager,
-            syncScheduler = container.syncScheduler,
+            coverCacheManager = container.coverCacheManager,
         )
     }
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val updaterState by updaterViewModel.updaterState.collectAsStateWithLifecycle()
-    val readableRootFolderPath by updaterViewModel.readableRootFolderPath.collectAsStateWithLifecycle()
+    val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val readableRootFolderPath by viewModel.readableRootFolderPath.collectAsStateWithLifecycle()
 
     val rootFolderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
@@ -174,22 +158,16 @@ fun LibraryRoute(
                         Intent.FLAG_GRANT_READ_URI_PERMISSION,
                     )
                 }
-                updaterViewModel.onRootLibraryFolderChanged(uri)
+                viewModel.onRootLibraryFolderChanged(uri)
             }
         },
     )
 
-    // Rilevamento automatico all'arrivo in Home (se abilitato) e ripresa installazione APK se autorizzato
+    // Rilevamento automatico all'arrivo in Home (se abilitato)
     DisposableEffect(lifecycleOwner, userPrefs.autoScanOnStartup) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                if (userPrefs.autoScanOnStartup) {
-                    container.syncScheduler.enqueueImmediateSync(replaceExisting = false)
-                }
-                updaterViewModel.retryInstallIfPermitted(
-                    onLaunchIntent = { intent -> runCatching { context.startActivity(intent) } },
-                    autoOnly = true,
-                )
+            if (event == Lifecycle.Event.ON_RESUME && userPrefs.autoScanOnStartup) {
+                container.syncScheduler.enqueueImmediateSync(replaceExisting = false)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -210,7 +188,7 @@ fun LibraryRoute(
 
     LibraryScreen(
         uiState = uiState,
-        updaterState = updaterState,
+        snackbarMessage = snackbarMessage,
         readableRootFolderPath = readableRootFolderPath,
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope,
@@ -222,29 +200,9 @@ fun LibraryRoute(
             container.syncScheduler.beginFolderSelectionTransition()
             rootFolderPickerLauncher.launch(null)
         },
-        onCheckUpdatesClick = updaterViewModel::checkForUpdates,
-        onUpdaterSnackbarShown = updaterViewModel::consumeSnackbar,
+        onSnackbarShown = viewModel::consumeSnackbar,
         onOpenSettings = onOpenSettings,
     )
-
-    val pendingUpdate = updaterState.availableUpdate
-    if (pendingUpdate != null) {
-        UpdateReleaseBottomSheet(
-            update = pendingUpdate,
-            downloadState = updaterState.downloadState,
-            onStartDownload = {
-                updaterViewModel.startDownload { intent -> runCatching { context.startActivity(intent) } }
-            },
-            onCancelDownload = updaterViewModel::cancelDownload,
-            onAuthorizeOrInstall = {
-                updaterViewModel.retryInstallIfPermitted(
-                    onLaunchIntent = { intent -> runCatching { context.startActivity(intent) } },
-                    autoOnly = false,
-                )
-            },
-            onDismiss = updaterViewModel::dismissUpdateSheet,
-        )
-    }
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -258,20 +216,19 @@ fun LibraryScreen(
     onOpenFolder: (String) -> Unit,
     onCloseFolder: () -> Unit,
     onOpenSettings: () -> Unit,
-    updaterState: UpdaterUiState = UpdaterUiState(),
+    snackbarMessage: String? = null,
     readableRootFolderPath: String = "",
     onPickLibraryFolder: () -> Unit = {},
-    onCheckUpdatesClick: () -> Unit = {},
-    onUpdaterSnackbarShown: () -> Unit = {},
+    onSnackbarShown: () -> Unit = {},
 ) {
     val reduceMotion = LocalReduceMotion.current
     val snackbarHostState = remember { SnackbarHostState() }
     var activeSeriesCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(updaterState.snackbarMessage) {
-        val msg = updaterState.snackbarMessage ?: return@LaunchedEffect
+    LaunchedEffect(snackbarMessage) {
+        val msg = snackbarMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
-        onUpdaterSnackbarShown()
+        onSnackbarShown()
     }
 
     // Transizione fluida Material 3 Expressive + molla Fantasy tra 01 · Home e 05/06 · Cartella Serie
@@ -371,7 +328,6 @@ fun LibraryScreen(
         } else {
             HomeMainContent(
                 uiState = uiState,
-                updaterState = updaterState,
                 readableRootFolderPath = readableRootFolderPath,
                 snackbarHostState = snackbarHostState,
                 sharedTransitionScope = sharedTransitionScope,
@@ -383,7 +339,6 @@ fun LibraryScreen(
                     onOpenFolder(folderPath)
                 },
                 onPickLibraryFolder = onPickLibraryFolder,
-                onCheckUpdatesClick = onCheckUpdatesClick,
                 onOpenSettings = onOpenSettings,
             )
         }
@@ -396,7 +351,6 @@ fun LibraryScreen(
 @Composable
 private fun HomeMainContent(
     uiState: LibraryUiState,
-    updaterState: UpdaterUiState,
     readableRootFolderPath: String,
     snackbarHostState: SnackbarHostState,
     sharedTransitionScope: SharedTransitionScope,
@@ -405,7 +359,6 @@ private fun HomeMainContent(
     onPrimaryItemClick: (itemId: Long, origin: String) -> Unit,
     onOpenSeriesFolder: (BookCategory, String) -> Unit,
     onPickLibraryFolder: () -> Unit,
-    onCheckUpdatesClick: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val reduceMotion = LocalReduceMotion.current
@@ -418,12 +371,10 @@ private fun HomeMainContent(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             HomeTopBar(
-                isCheckingUpdate = updaterState.isChecking,
                 isScanning = uiState.syncStatus.isScanning,
                 scanProcessed = uiState.syncStatus.processedCount,
                 scanTotal = uiState.syncStatus.totalCount,
                 scanFileName = uiState.syncStatus.currentFileName,
-                onCheckUpdatesClick = onCheckUpdatesClick,
             )
         },
         bottomBar = {
@@ -566,12 +517,10 @@ private fun HomeMainContent(
 
 @Composable
 private fun HomeTopBar(
-    isCheckingUpdate: Boolean,
     isScanning: Boolean,
     scanProcessed: Int,
     scanTotal: Int,
     scanFileName: String?,
-    onCheckUpdatesClick: () -> Unit,
 ) {
     val ext = GrimorioTheme.extendedColors
     val highContrast = LocalUserPreferences.current.highContrast
@@ -591,10 +540,9 @@ private fun HomeTopBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Sinistra: Pillola lavanda tenue con logo Grimorio
                 Surface(
                     shape = GrimorioShapes.Pill,
                     color = ext.topBarCircleContainer,
@@ -618,38 +566,6 @@ private fun HomeTopBar(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
-                }
-
-                // Destra: Pulsante pillola viola pieno con icona refresh e testo "Aggiorna app"
-                Button(
-                    onClick = onCheckUpdatesClick,
-                    enabled = !isCheckingUpdate,
-                    shape = GrimorioShapes.Pill,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                ) {
-                    if (isCheckingUpdate) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = GrimorioIcons.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Aggiorna app",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
                 }
             }
 
@@ -833,12 +749,20 @@ private fun InReadingHeroCard(
     val ext = GrimorioTheme.extendedColors
     val highContrast = LocalUserPreferences.current.highContrast
     val heroInteraction = remember { MutableInteractionSource() }
+    val staticHeroBorder = BorderStroke(
+        width = if (highContrast) 1.5.dp else 1.2.dp,
+        color = if (highContrast) {
+            MaterialTheme.colorScheme.outline
+        } else {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)
+        },
+    )
 
     Card(
         onClick = onCardClick,
         interactionSource = heroInteraction,
         shape = GrimorioShapes.HeroCard,
-        border = if (highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
+        border = staticHeroBorder,
         colors = CardDefaults.cardColors(
             containerColor = ext.heroContainer,
             contentColor = ext.onHeroContainer,
@@ -846,8 +770,7 @@ private fun InReadingHeroCard(
         modifier = Modifier
             .fillMaxWidth()
             .staggeredEntry(0)
-            .elasticPressScale(heroInteraction)
-            .enchantedGrimorioBorder(shape = GrimorioShapes.HeroCard, borderWidth = 1.5.dp),
+            .elasticPressScale(heroInteraction),
     ) {
         Row(
             modifier = Modifier
